@@ -56,6 +56,7 @@ import { generateObject } from "ai";
 import { z } from "zod";
 
 import { packageCarrierSchema } from "../../lib/redis.js";
+import { repairFencedJson } from "../../lib/structured-output.js";
 
 export const PRIMARY_MODEL = "google/gemini-3.1-flash-lite";
 export const FALLBACK_MODEL = "anthropic/claude-sonnet-4.6";
@@ -275,6 +276,7 @@ async function runVisionModel(
     model,
     schema: outputSchema,
     system: visionPrompt,
+    experimental_repairText: repairFencedJson,
     messages: [
       {
         role: "user",
