@@ -13,7 +13,7 @@
  * itself only writes Redis.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { requireRegisteredTelegramCaller } from "../../lib/auth.js";
@@ -65,9 +65,10 @@ export default defineTool({
     "Strictly private: never post the registration to the group. Returns " +
     "the stored Package record.",
   inputSchema,
-  async execute({ expectedDate, carrier, trackingNumber, notes }) {
+  async execute({ expectedDate, carrier, trackingNumber, notes }, ctx) {
     const caller = await requireRegisteredTelegramCaller(
       "register_expected_delivery",
+      ctx,
     );
 
     const pkg: Package = {

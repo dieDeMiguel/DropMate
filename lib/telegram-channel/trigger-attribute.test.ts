@@ -64,9 +64,9 @@ describe("setTelegramTriggerAttribute", () => {
       // Synchronous contract: by the time the call returns, the
       // attribute is already on the span. Earlier revisions used a
       // fire-and-forget `.then(...)` microtask, which could drain
-      // after `sendToAsh` had advanced the active context — landing
+      // after `sendToEve` had advanced the active context — landing
       // the attribute on a sibling instead of the parent of the
-      // `ash.turn` span. Pin the synchronous behaviour explicitly.
+      // `eve.turn` span. Pin the synchronous behaviour explicitly.
       setTelegramTriggerAttribute("telegram.text-dm");
       expect(setAttribute).toHaveBeenCalledTimes(1);
       expect(setAttribute).toHaveBeenCalledWith("trigger", "telegram.text-dm");

@@ -34,16 +34,16 @@ timeout on matched-but-never-arrived ones.
 
 ## Architecture
 
-DropMate is built on [**Ash**](https://ash.labs.vercel.dev/) — Vercel's
-agent framework. Ash is "like Next.js for web apps, but for agents":
+DropMate is built on [**Eve**](https://eve.dev/) — Vercel's
+agent framework. Eve is "like Next.js for web apps, but for agents":
 Markdown for instructions and skills, TypeScript for tools, durable
 execution by default. The whole DropMate codebase is structured around
-Ash's primitives.
+Eve's primitives.
 
 ```
-Telegram ── webhook ──> ASH CHANNEL ──┬──> Tools (deterministic Flow 1 / 2 / pickup writes)
+Telegram ── webhook ──> EVE CHANNEL ──┬──> Tools (deterministic Flow 1 / 2 / pickup writes)
                                       │
-                                      └──> Ash Agent (Flow 1 clarifications, Flow 3, language ops)
+                                      └──> Eve Agent (Flow 1 clarifications, Flow 3, language ops)
                                                   │
                                                   └──> AI Gateway ── gemini-2.5-flash · claude-opus-4.7
                                                                               │
@@ -52,17 +52,17 @@ Telegram ── webhook ──> ASH CHANNEL ──┬──> Tools (deterministi
 
 | Piece | Tech | What it owns |
 | --- | --- | --- |
-| Agent framework | [`experimental-ash`](https://ash.labs.vercel.dev/) | [`defineAgent`](https://ash.labs.vercel.dev/docs/agent-ts), [tools](https://ash.labs.vercel.dev/docs/tools), [skills](https://ash.labs.vercel.dev/docs/skills), [channels](https://ash.labs.vercel.dev/docs/channels), [schedules](https://ash.labs.vercel.dev/docs/schedules), [runs/streaming](https://ash.labs.vercel.dev/docs/runs-and-streaming) |
+| Agent framework | [`eve`](https://eve.dev/) | [`defineAgent`](https://eve.dev/docs/agent-config), [tools](https://eve.dev/docs/tools/overview), [skills](https://eve.dev/docs/skills), [channels](https://eve.dev/docs/channels/overview), [schedules](https://eve.dev/docs/schedules), [sessions/streaming](https://eve.dev/docs/concepts/sessions-runs-and-streaming) |
 | Chat transport | `@chat-adapter/telegram` (Chat SDK) | Bot API: groups, DMs, photos, inline keyboards |
-| Custom channel | `lib/telegram-channel/` | Implements Ash's [`ChannelAdapter`](https://ash.labs.vercel.dev/docs/channels); owns the deterministic Flow 1 / Flow 2 / pickup paths |
+| Custom channel | `lib/telegram-channel/` | Uses Eve's [`defineChannel`](https://eve.dev/docs/channels/custom); owns the deterministic Flow 1 / Flow 2 / pickup paths |
 | Model routing | Vercel AI Gateway | `gemini-2.5-flash` for classification + vision, `claude-opus-4.7` for the agent loop |
 | Storage | Upstash Redis (EU region) | Residents, packages, reception requests, language prefs |
-| Time triggers | Ash [`defineSchedule`](https://ash.labs.vercel.dev/docs/schedules) | 48h reminder, 7d escalate, 4h + 48h reception-request timeouts |
-| Hosting | Vercel (Fluid Compute) | `ash build` → Functions; webhook at `/api/telegram` |
+| Time triggers | Eve [`defineSchedule`](https://eve.dev/docs/schedules) | 48h reminder, 7d escalate, 4h + 48h reception-request timeouts |
+| Hosting | Vercel (Fluid Compute) | `eve build` → Functions; webhook at `/api/telegram` |
 | Observability | `@vercel/otel` + AI Gateway dashboards | Trace topology defined in [ADR-0001](docs/adr/0001-state-machine-engine.md) |
 
-New to Ash? Start at
-[ash.labs.vercel.dev/docs/getting-started](https://ash.labs.vercel.dev/docs/getting-started).
+New to Eve? Start at
+[eve.dev/docs/getting-started](https://eve.dev/docs/getting-started).
 
 ### The key design choice: channel-driven, not agent-driven
 
@@ -103,13 +103,13 @@ DropMate/
 │   ├── instrumentation.ts      # OTel via @vercel/otel
 │   ├── channels/
 │   │   ├── telegram.ts         # mounts lib/telegram-channel
-│   │   └── ash.ts              # built-in session API for dev + tests
+│   │   └── eve.ts              # built-in session API for dev + tests
 │   ├── tools/                  # register_resident, lookup_package,
 │   │                           # notify_recipient, post_to_group,
 │   │                           # classify_*, parse_package_photo,
 │   │                           # scan_due_*, mark_*, …
 │   ├── skills/expecting_package/
-│   ├── hooks/language_detection.ts
+│   ├── instructions/language_detection.ts # dynamic per-turn language context
 │   └── schedules/              # reminder_48h, escalate_7d,
 │                               # reception_request_{4h,48h}_timeout
 ├── lib/
@@ -134,7 +134,7 @@ DropMate/
 │       ├── volunteer-accept-dms.ts
 │       ├── keyboards.ts        # inline-keyboard builders
 │       ├── send.ts             # Bot API sendMessage primitive
-│       ├── outbound.ts         # Ash session event → Telegram reply
+│       ├── outbound.ts         # Eve session event → Telegram reply
 │       └── trace-routes.ts     # /api/trace SSE feed for the diagram
 ├── docs/
 │   ├── adr/0001-state-machine-engine.md
@@ -142,7 +142,7 @@ DropMate/
 │   └── flow-2-v2-revival-plan.md
 ├── public/                     # static booth diagram (index.html + diagram.js)
 ├── tests/                      # cross-cutting tests (agent instructions, hooks, tools)
-├── PRD-ASH.md                  # full product + technical spec
+├── PRD-EVE.md                  # full product + technical spec
 └── package.json
 ```
 
@@ -287,14 +287,14 @@ You're live.
 
 ## Running locally
 
-For iteration without redeploying on every change, use Ash's dev server +
+For iteration without redeploying on every change, use Eve's dev server +
 an ngrok-style tunnel pointed at the Telegram webhook:
 
 ```bash
-pnpm dev          # ash dev — local Ash server, channel mounted at /api/telegram
+pnpm dev          # eve dev — local Eve server, channel mounted at /api/telegram
 pnpm test         # vitest run
 pnpm typecheck    # tsgo
-pnpm build        # ash build
+pnpm build        # eve build
 ```
 
 Then in another terminal expose `localhost:3000` publicly (`ngrok http
@@ -313,7 +313,7 @@ production URL. Switch back to the production URL when you're done.
 - **Right to deletion**: `/delete` wipes the resident's Redis keys.
 - **Region**: Upstash EU + Vercel EU.
 
-Full rules: §9 of [`PRD-ASH.md`](PRD-ASH.md) and the boundaries section of
+Full rules: §9 of [`PRD-EVE.md`](PRD-EVE.md) and the boundaries section of
 [`agent/instructions.md`](agent/instructions.md).
 
 ---
@@ -336,7 +336,7 @@ pnpm seed-diagram   # replay scripted traffic against a dev deployment
 
 In this repo:
 
-- [`PRD-ASH.md`](PRD-ASH.md) — full product + technical spec
+- [`PRD-EVE.md`](PRD-EVE.md) — full product + technical spec
 - [`agent/instructions.md`](agent/instructions.md) — agent role, tone,
   multilingual policy, hard rules learned from prod regressions
 - [`docs/adr/0001-state-machine-engine.md`](docs/adr/0001-state-machine-engine.md)
@@ -344,10 +344,10 @@ In this repo:
 - [`docs/flow-2-v2-revival-plan.md`](docs/flow-2-v2-revival-plan.md) — how
   the "I won't be home" flow was rebuilt after two failed attempts
 
-Ash framework docs ([ash.labs.vercel.dev](https://ash.labs.vercel.dev/)):
+Eve framework docs ([eve.dev](https://eve.dev/)):
 
-- [Getting started](https://ash.labs.vercel.dev/docs/getting-started)
-- [`agent.ts`](https://ash.labs.vercel.dev/docs/agent-ts) · [Tools](https://ash.labs.vercel.dev/docs/tools) · [Skills](https://ash.labs.vercel.dev/docs/skills)
-- [Channels](https://ash.labs.vercel.dev/docs/channels) · [Schedules](https://ash.labs.vercel.dev/docs/schedules) · [Subagents](https://ash.labs.vercel.dev/docs/subagents)
-- [Runs and streaming](https://ash.labs.vercel.dev/docs/runs-and-streaming) · [Connections](https://ash.labs.vercel.dev/docs/connections) · [Evals](https://ash.labs.vercel.dev/docs/evals)
-- [Human in the loop](https://ash.labs.vercel.dev/docs/human-in-the-loop) · [Sandbox](https://ash.labs.vercel.dev/docs/sandbox)
+- [Getting started](https://eve.dev/docs/getting-started)
+- [`agent.ts`](https://eve.dev/docs/agent-config) · [Tools](https://eve.dev/docs/tools/overview) · [Skills](https://eve.dev/docs/skills)
+- [Channels](https://eve.dev/docs/channels/overview) · [Schedules](https://eve.dev/docs/schedules) · [Subagents](https://eve.dev/docs/subagents)
+- [Sessions and streaming](https://eve.dev/docs/concepts/sessions-runs-and-streaming) · [Connections](https://eve.dev/docs/connections/overview) · [Evals](https://eve.dev/docs/evals/overview)
+- [Human in the loop](https://eve.dev/docs/tools/human-in-the-loop) · [Sandbox](https://eve.dev/docs/sandbox)

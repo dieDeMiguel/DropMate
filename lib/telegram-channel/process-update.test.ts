@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Session } from "experimental-ash/channels";
+import type { Session } from "eve/channels";
 
 import type { AcceptReceptionRequestResult } from "../reception-request.js";
 
@@ -60,16 +60,16 @@ function dmUpdate(opts: {
   };
 }
 
-/** Build a fake Ash `Session` — only `.id` is read by the orchestrator. */
+/** Build a fake Eve `Session` — only `.id` is read by the orchestrator. */
 function makeSession(id: string): Session {
-  return { id, continuationToken: "tg:1", async getEventStream() {
+  return { id, async getEventStream() {
     return new ReadableStream();
   } } as unknown as Session;
 }
 
 interface BuiltDeps {
   deps: ProcessUpdateDeps;
-  sendToAsh: ReturnType<typeof vi.fn>;
+  sendToEve: ReturnType<typeof vi.fn>;
   waitUntil: ReturnType<typeof vi.fn>;
   drainSession: ReturnType<typeof vi.fn>;
   getFileUrl: ReturnType<typeof vi.fn>;
@@ -133,7 +133,7 @@ function buildDeps(overrides: {
   residentByPlatformIdError?: Error;
 } = {}): BuiltDeps {
   const session = overrides.session ?? makeSession("sess_new");
-  const sendToAsh = vi.fn().mockResolvedValue(session);
+  const sendToEve = vi.fn().mockResolvedValue(session);
   const waitUntil = vi.fn();
   const drainSession = vi.fn().mockResolvedValue(undefined);
   const getFileUrl = vi
@@ -445,7 +445,7 @@ function buildDeps(overrides: {
     .mockResolvedValue(overrides.registerResult ?? defaultRegisterResult);
   const setTriggerAttribute = vi.fn();
   return {
-    sendToAsh,
+    sendToEve,
     waitUntil,
     drainSession,
     getFileUrl,
@@ -474,7 +474,7 @@ function buildDeps(overrides: {
     deps: {
       expectedSecret:
         "expectedSecret" in overrides ? overrides.expectedSecret : SECRET,
-      sendToAsh: sendToAsh as ProcessUpdateDeps["sendToAsh"],
+      sendToEve: sendToEve as ProcessUpdateDeps["sendToEve"],
       waitUntil,
       drainSession,
       getFileUrl,
@@ -524,30 +524,30 @@ describe("processInboundTelegramUpdate", () => {
   });
 
   it("returns 400 on malformed JSON", async () => {
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
     const res = await processInboundTelegramUpdate(
       makeRequest("not json {{{"),
       deps,
     );
     expect(res.status).toBe(400);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("returns 204 without sending for updates that have no text message", async () => {
-    const { deps, sendToAsh, waitUntil } = buildDeps();
+    const { deps, sendToEve, waitUntil } = buildDeps();
     // No `message.text` → extractInboundMessage returns null.
     const res = await processInboundTelegramUpdate(
       makeRequest({ update_id: 7, edited_message: { message_id: 1 } }),
       deps,
     );
     expect(res.status).toBe(204);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(waitUntil).not.toHaveBeenCalled();
   });
 
-  it("drives the agent with the stable tg:<chatId> continuation token and backgrounds the drain", async () => {
+  it("drives the agent with the stable tg:<chatId> channel address and backgrounds the drain", async () => {
     const session = makeSession("sess_abc");
-    const { deps, sendToAsh, waitUntil, drainSession } = buildDeps({ session });
+    const { deps, sendToEve, waitUntil, drainSession } = buildDeps({ session });
 
     const res = await processInboundTelegramUpdate(
       makeRequest(
@@ -558,10 +558,10 @@ describe("processInboundTelegramUpdate", () => {
 
     expect(res.status).toBe(204);
 
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    const [text, options] = sendToAsh.mock.calls[0]!;
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    const [text, options] = sendToEve.mock.calls[0]!;
     expect(text).toBe("Hallo");
-    expect(options.continuationToken).toBe("tg:42");
+    expect(options.address).toBe("tg:42");
     expect(options.auth).toEqual<TelegramSessionAuth>({
       principalId: "99",
       principalType: "user",
@@ -581,28 +581,28 @@ describe("processInboundTelegramUpdate", () => {
     expect(drainSession).toHaveBeenCalledWith(session, 42);
   });
 
-  it("uses tg:<chatId> as the continuation token on every turn (no per-run id reuse — #65)", async () => {
+  it("uses tg:<chatId> as the channel address on every turn (no per-run id reuse — #65)", async () => {
     // Regression test for #65: previously the orchestrator stored the
     // returned session.id (a per-run wrun_… id) and reused it next turn,
-    // which caused Ash to log "deliver failed, starting new session"
+    // which caused Eve to log "deliver failed, starting new session"
     // and spawn a fresh, context-free session on every webhook. The fix
-    // is to use the stable chat-keyed token unconditionally.
+    // is to use the stable chat-keyed address unconditionally.
     const session = makeSession("wrun_01KRZEH9RHK4EPTWZ6BDGGTSVQ");
-    const { deps, sendToAsh } = buildDeps({ session });
+    const { deps, sendToEve } = buildDeps({ session });
 
     await processInboundTelegramUpdate(
       makeRequest(dmUpdate({ chatId: 7, text: "follow-up", fromUserId: 99 })),
       deps,
     );
 
-    const options = sendToAsh.mock.calls[0]![1];
-    expect(options.continuationToken).toBe("tg:7");
-    // No per-run id leaks into the continuation token.
-    expect(options.continuationToken).not.toMatch(/^wrun_/);
+    const options = sendToEve.mock.calls[0]![1];
+    expect(options.address).toBe("tg:7");
+    // No per-run id leaks into the channel address.
+    expect(options.address).not.toMatch(/^wrun_/);
   });
 
   it("omits auth when the inbound message has no sender", async () => {
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
 
     await processInboundTelegramUpdate(
       // No `from` field → fromUserId is null.
@@ -610,20 +610,20 @@ describe("processInboundTelegramUpdate", () => {
       deps,
     );
 
-    const options = sendToAsh.mock.calls[0]![1];
+    const options = sendToEve.mock.calls[0]![1];
     expect(options.auth).toBeNull();
     expect(options.state.fromUserId).toBeNull();
   });
 
   it("leaves auth.attributes empty when Telegram does not supply a language code", async () => {
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(dmUpdate({ chatId: 5, text: "hi", fromUserId: 99 })),
       deps,
     );
 
-    const options = sendToAsh.mock.calls[0]![1];
+    const options = sendToEve.mock.calls[0]![1];
     expect(options.auth).toEqual<TelegramSessionAuth>({
       principalId: "99",
       principalType: "user",
@@ -678,7 +678,7 @@ describe("processInboundTelegramUpdate", () => {
         "https://api.telegram.org/file/bot111:AAA/photos/file_99.jpg";
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         getFileUrl,
         parsePackagePhoto,
         registerPackage,
@@ -722,7 +722,7 @@ describe("processInboundTelegramUpdate", () => {
       expect(nudgeText).toMatch(/Etikett/i);
       expect(nudgeText).toMatch(/DM/);
       // Agent is NEVER invoked.
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("on kind='shipping_label': privacy nudge uses the sender's stored language code (en)", async () => {
@@ -751,7 +751,7 @@ describe("processInboundTelegramUpdate", () => {
     it("on kind='tracking_page': silent — no DM, no register, no group post", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         parsePackagePhoto,
         registerPackage,
         sendDirectMessage,
@@ -774,13 +774,13 @@ describe("processInboundTelegramUpdate", () => {
       expect(registerPackage).not.toHaveBeenCalled();
       expect(createReceptionRequest).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("on kind='unknown': silent — no DM, no register, no group post", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         registerPackage,
         sendDirectMessage,
       } = buildDeps({
@@ -798,11 +798,11 @@ describe("processInboundTelegramUpdate", () => {
 
       expect(registerPackage).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("on getFileUrl throwing: silent — vision tool never called, no DM, no agent", async () => {
-      const { deps, sendToAsh, parsePackagePhoto, sendDirectMessage, getFileUrl } = buildDeps();
+      const { deps, sendToEve, parsePackagePhoto, sendDirectMessage, getFileUrl } = buildDeps();
       getFileUrl.mockRejectedValueOnce(new Error("CDN 500"));
 
       await processInboundTelegramUpdate(
@@ -812,11 +812,11 @@ describe("processInboundTelegramUpdate", () => {
 
       expect(parsePackagePhoto).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("on parsePackagePhoto throwing: silent — no DM, no agent", async () => {
-      const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+      const { deps, sendToEve, sendDirectMessage } = buildDeps({
         parsedPackagePhotoError: new Error("gateway down"),
       });
 
@@ -826,11 +826,11 @@ describe("processInboundTelegramUpdate", () => {
       );
 
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("anonymous group photo (no fromUserId) stays silent — vision tool never called", async () => {
-      const { deps, sendToAsh, parsePackagePhoto, sendDirectMessage } = buildDeps();
+      const { deps, sendToEve, parsePackagePhoto, sendDirectMessage } = buildDeps();
 
       await processInboundTelegramUpdate(
         makeRequest({
@@ -848,7 +848,7 @@ describe("processInboundTelegramUpdate", () => {
 
       expect(parsePackagePhoto).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("forwards the caption (or undefined when absent) to parsePackagePhoto", async () => {
@@ -872,7 +872,7 @@ describe("processInboundTelegramUpdate", () => {
     });
 
     it("logs but does not crash when the privacy nudge DM send fails (e.g. sender hasn't opened a chat with the bot)", async () => {
-      const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+      const { deps, sendToEve, sendDirectMessage } = buildDeps({
         parsedPackagePhoto: {
           kind: "shipping_label",
           carrier: "DHL",
@@ -894,7 +894,7 @@ describe("processInboundTelegramUpdate", () => {
       // Route still returns 204 — the nudge failure is logged, not
       // escalated to the agent.
       expect(res.status).toBe(204);
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
   });
 
@@ -957,7 +957,7 @@ describe("processInboundTelegramUpdate", () => {
         const holder = dmRegisteredResident();
         const {
           deps,
-          sendToAsh,
+          sendToEve,
           getFileUrl,
           parsePackagePhoto,
           registerPackage,
@@ -1035,7 +1035,7 @@ describe("processInboundTelegramUpdate", () => {
         });
 
         // Agent NEVER runs on this path.
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("falls back to holder.houseNumber when the label house number is missing (high-conf + resident match)", async () => {
@@ -1099,7 +1099,7 @@ describe("processInboundTelegramUpdate", () => {
       });
 
       it("medium-conf + non-resident → 3-path VLC DM, no register", async () => {
-        const { deps, registerPackage, sendDirectMessage, sendToAsh } =
+        const { deps, registerPackage, sendDirectMessage, sendToEve } =
           buildDeps({
             registeredResident: dmRegisteredResident(),
             parsedPackagePhoto: {
@@ -1121,7 +1121,7 @@ describe("processInboundTelegramUpdate", () => {
         expect(registerPackage).not.toHaveBeenCalled();
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("low-conf → 3-path VLC DM, no register", async () => {
@@ -1172,7 +1172,7 @@ describe("processInboundTelegramUpdate", () => {
           new Error("holder not registered"),
           { code: "REGISTER_PACKAGE_HOLDER_NOT_REGISTERED" },
         );
-        const { deps, sendDirectMessage, sendToAsh, registerPackage } =
+        const { deps, sendDirectMessage, sendToEve, registerPackage } =
           buildDeps({
             registeredResident: null,
             registerPackageError: holderNotRegisteredError,
@@ -1188,7 +1188,7 @@ describe("processInboundTelegramUpdate", () => {
         // Single DM: the /register nudge.
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/register/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("high-conf unknown recipient + group chat available → registers + posts unknown-recipient question to the group", async () => {
@@ -1321,7 +1321,7 @@ describe("processInboundTelegramUpdate", () => {
       });
 
       it("registerPackage throws a non-typed error → 3-path VLC DM, no agent", async () => {
-        const { deps, sendDirectMessage, sendToAsh } = buildDeps({
+        const { deps, sendDirectMessage, sendToEve } = buildDeps({
           registeredResident: dmRegisteredResident(),
           registerPackageError: new Error("redis hiccup"),
         });
@@ -1333,7 +1333,7 @@ describe("processInboundTelegramUpdate", () => {
 
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("when streetGroupChatId returns null (env missing), skips the group ack but still DMs the recipient", async () => {
@@ -1363,7 +1363,7 @@ describe("processInboundTelegramUpdate", () => {
         const caller = dmRegisteredResident();
         const {
           deps,
-          sendToAsh,
+          sendToEve,
           parsePackagePhoto,
           createReceptionRequest,
           sendDirectMessage,
@@ -1406,7 +1406,7 @@ describe("processInboundTelegramUpdate", () => {
         expect(sendDirectMessage.mock.calls[0]![1]).toContain(
           "Habe in der Gruppe gefragt",
         );
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("uses the caller's stored language for the ack DM (es)", async () => {
@@ -1473,7 +1473,7 @@ describe("processInboundTelegramUpdate", () => {
       });
 
       it("createReceptionRequest throws → 3-path VLC DM, no agent", async () => {
-        const { deps, sendToAsh, sendDirectMessage, createReceptionRequest } =
+        const { deps, sendToEve, sendDirectMessage, createReceptionRequest } =
           buildDeps({
             registeredResident: dmRegisteredResident(),
             parsedPackagePhoto: {
@@ -1492,13 +1492,13 @@ describe("processInboundTelegramUpdate", () => {
 
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
     });
 
     describe("kind='unknown' → 3-path VLC DM", () => {
       it("on kind='unknown': sends the 3-path VLC DM listing retake/text/receive paths", async () => {
-        const { deps, sendDirectMessage, registerPackage, createReceptionRequest, sendToAsh } =
+        const { deps, sendDirectMessage, registerPackage, createReceptionRequest, sendToEve } =
           buildDeps({
             parsedPackagePhoto: {
               kind: "unknown",
@@ -1521,7 +1521,7 @@ describe("processInboundTelegramUpdate", () => {
         expect(dmText).toMatch(/Text/i);
         expect(dmText).toMatch(/\/receive/);
         expect(dmText).toMatch(/\/register/);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("uses the caller's stored language for the VLC DM when registered (en)", async () => {
@@ -1549,7 +1549,7 @@ describe("processInboundTelegramUpdate", () => {
 
     describe("vision / getFileUrl failure → 3-path VLC DM", () => {
       it("on getFileUrl throwing: 3-path VLC DM, vision tool never called", async () => {
-        const { deps, parsePackagePhoto, sendDirectMessage, sendToAsh, getFileUrl } =
+        const { deps, parsePackagePhoto, sendDirectMessage, sendToEve, getFileUrl } =
           buildDeps();
         getFileUrl.mockRejectedValueOnce(new Error("CDN 500"));
 
@@ -1561,11 +1561,11 @@ describe("processInboundTelegramUpdate", () => {
         expect(parsePackagePhoto).not.toHaveBeenCalled();
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
 
       it("on parsePackagePhoto throwing: 3-path VLC DM, no agent", async () => {
-        const { deps, sendDirectMessage, sendToAsh } = buildDeps({
+        const { deps, sendDirectMessage, sendToEve } = buildDeps({
           parsedPackagePhotoError: new Error("gateway down"),
         });
 
@@ -1576,7 +1576,7 @@ describe("processInboundTelegramUpdate", () => {
 
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
-        expect(sendToAsh).not.toHaveBeenCalled();
+        expect(sendToEve).not.toHaveBeenCalled();
       });
     });
 
@@ -1679,7 +1679,7 @@ describe("processInboundTelegramUpdate", () => {
   });
 
   it("does not crash the turn when recordTelegramObservation throws (best-effort)", async () => {
-    const { deps, recordTelegramObservation, sendToAsh } = buildDeps();
+    const { deps, recordTelegramObservation, sendToEve } = buildDeps();
     recordTelegramObservation.mockRejectedValueOnce(new Error("redis exploded"));
 
     const response = await processInboundTelegramUpdate(
@@ -1688,7 +1688,7 @@ describe("processInboundTelegramUpdate", () => {
     );
 
     expect(response.status).toBe(204);
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1729,7 +1729,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
     // button-tap and the agent's tool registry no longer exposes
     // `accept_reception_request`, so there's no way to misroute back into
     // the deleted procedure structurally.
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
     await processInboundTelegramUpdate(
       makeRequest(
         cbUpdate({
@@ -1741,13 +1741,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       ),
       deps,
     );
-    const [text] = sendToAsh.mock.calls[0]!;
+    const [text] = sendToEve.mock.calls[0]!;
     expect(text).toMatch(/\[button-tap\]/);
     expect(text).toMatch(/req_99/);
   });
 
   it("synthesizes a decline message that tells the agent to acknowledge briefly", async () => {
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
     await processInboundTelegramUpdate(
       makeRequest(
         cbUpdate({
@@ -1759,24 +1759,24 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       ),
       deps,
     );
-    const [text] = sendToAsh.mock.calls[0]!;
+    const [text] = sendToEve.mock.calls[0]!;
     expect(text).toMatch(/declin/i);
     expect(text).toMatch(/req_99/);
   });
 
   describe("confirm_pickup tap (v2.1 #108 — channel-deterministic Flow 1 pickup)", () => {
     // The pre-#108 surface ack'd + strip'd the keyboard, then synthesised a
-    // `[button-tap]` message into the agent (sendToAsh). After v2.1 #108
+    // `[button-tap]` message into the agent (sendToEve). After v2.1 #108
     // the channel handles the tap end-to-end: `confirmPickup` flips the
     // status, the orchestrator DMs the holder thanks + strips the
-    // recipient DM keyboard. `sendToAsh` is NEVER called on this path —
+    // recipient DM keyboard. `sendToEve` is NEVER called on this path —
     // that is the structural invariant these cases pin. v2.1 #114
     // additionally pins that the group-ack edit no longer fires.
 
     it("flips status, strips the recipient DM keyboard, and DMs the holder thanks on the happy path — v2.1 #114: no editGroupCard call", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         confirmPickup,
         answerCallback,
         stripKeyboard,
@@ -1848,7 +1848,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(holderText).toContain("danke");
 
       // Agent is NEVER invoked on this path.
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("PICKUP_NOT_RECIPIENT throw → dedicated toast, NO keyboard strip (v2.1 #114: stale group keyboard stays untouched), no DMs", async () => {
@@ -1858,7 +1858,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         confirmPickup,
         answerCallback,
         stripKeyboard,
@@ -1909,7 +1909,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       // No edit, no DM, no agent invocation.
       expect(editGroupCard).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("PICKUP_ALREADY_DONE throw → dedicated toast, NO keyboard strip (already stripped from previous success)", async () => {
@@ -1919,7 +1919,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         answerCallback,
         stripKeyboard,
         editGroupCard,
@@ -1962,13 +1962,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(stripKeyboard).not.toHaveBeenCalled();
       expect(editGroupCard).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("generic confirmPickup throw (Redis hiccup) → retry toast + keyboard stays live", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         answerCallback,
         stripKeyboard,
         editGroupCard,
@@ -2010,13 +2010,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       // Keyboard stays live — caller can retry.
       expect(stripKeyboard).not.toHaveBeenCalled();
       expect(editGroupCard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("unregistered tapper → not-recipient toast, NO keyboard strip (v2.1 #114: stale group keyboard stays untouched), no lib call", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         confirmPickup,
         answerCallback,
         stripKeyboard,
@@ -2051,13 +2051,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       // pre-#114 group keyboard, and stripping it punishes the
       // whole group.
       expect(stripKeyboard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("getRegisteredResident throws → retry toast + keyboard stays live, no lib call", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         confirmPickup,
         answerCallback,
         stripKeyboard,
@@ -2085,13 +2085,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         expect.stringMatching(/schiefgelaufen/i),
       );
       expect(stripKeyboard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("holder thanks DM failure is swallowed (canonical state already correct) — v2.1 #114: editGroupCard is no longer called", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         editGroupCard,
         sendDirectMessage,
       } = buildDeps({
@@ -2137,11 +2137,11 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(editGroupCard).not.toHaveBeenCalled();
       // Both DMs attempted: recipient confirm (ok) + holder thanks (failed).
       expect(sendDirectMessage).toHaveBeenCalledTimes(2);
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("records a KnownTelegramUser observation on every pickup tap, including rejected ones (#45 preservation)", async () => {
-      const { deps, sendToAsh, recordTelegramObservation, confirmPickup } =
+      const { deps, sendToEve, recordTelegramObservation, confirmPickup } =
         buildDeps({ registeredResident: null });
 
       await processInboundTelegramUpdate(
@@ -2168,7 +2168,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       );
 
       expect(confirmPickup).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(recordTelegramObservation).toHaveBeenCalledTimes(1);
       expect(recordTelegramObservation).toHaveBeenCalledWith({
         userId: 4242,
@@ -2212,24 +2212,24 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
       // The legacy `telegram.callback-confirm-pickup` value is gone in
       // v2.1 #108. The channel-deterministic pickup path never calls
-      // `sendToAsh`, so there is no `ash.turn` row for the dashboard
+      // `sendToEve`, so there is no `eve.turn` row for the dashboard
       // to attribute — same as the volunteer-accept path (#96).
       expect(setTriggerAttribute).not.toHaveBeenCalled();
     });
   });
 
   it("falls through to message handling when the update has no callback_query", async () => {
-    const { deps, sendToAsh, answerCallback } = buildDeps();
+    const { deps, sendToEve, answerCallback } = buildDeps();
     await processInboundTelegramUpdate(
       makeRequest(dmUpdate({ chatId: 5, text: "hi", fromUserId: 99 })),
       deps,
     );
     expect(answerCallback).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("handles an unknown action by synthesizing a permissive message", async () => {
-    const { deps, sendToAsh } = buildDeps();
+    const { deps, sendToEve } = buildDeps();
     await processInboundTelegramUpdate(
       makeRequest(
         cbUpdate({
@@ -2241,7 +2241,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       ),
       deps,
     );
-    const [text] = sendToAsh.mock.calls[0]!;
+    const [text] = sendToEve.mock.calls[0]!;
     expect(text).toMatch(/weird_action/);
   });
 
@@ -2270,7 +2270,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       const volunteer = makeVolunteer();
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         stripKeyboard,
         isRegisteredResident,
         getRegisteredResident,
@@ -2330,8 +2330,8 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         sendDirectMessage.mock.invocationCallOrder[0]!,
       );
 
-      // #96 Part A: TWO deterministic DMs, ZERO sendToAsh.
-      expect(sendToAsh).not.toHaveBeenCalled();
+      // #96 Part A: TWO deterministic DMs, ZERO sendToEve.
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(2);
 
       // Volunteer DM (operational handoff) → chatId = volunteer.platformId = 300.
@@ -2427,7 +2427,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         groupCardChatId: -100123,
         groupCardMessageId: 555,
       };
-      const { deps, sendDirectMessage, sendToAsh } = buildDeps({
+      const { deps, sendDirectMessage, sendToEve } = buildDeps({
         isRegisteredResident: true,
         registeredResident: englishVolunteer,
         acceptResult: mixed,
@@ -2446,7 +2446,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         deps,
       );
 
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(2);
 
       // Volunteer DM → English template.
@@ -2611,7 +2611,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
     it("FAILS LOUD when getRegisteredResident returns null (gate/lookup race): toast, no DMs, no agent call, keyboard intact (v2.1 Bug 3 / #95)", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -2639,7 +2639,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(res.status).toBe(204);
       expect(acceptReceptionRequest).not.toHaveBeenCalled();
       expect(editGroupCard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
       expect(answerCallback).toHaveBeenCalledWith(
         "cb_abc",
@@ -2652,7 +2652,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       const volunteer = makeVolunteer({ language: "de" });
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -2681,7 +2681,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
       expect(res.status).toBe(204);
       expect(editGroupCard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
       expect(answerCallback).toHaveBeenCalledWith(
         "cb_abc",
@@ -2695,7 +2695,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       const volunteer = makeVolunteer({ language: "de" });
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -2733,7 +2733,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(acceptReceptionRequest).toHaveBeenCalledTimes(1);
       expect(editGroupCard).not.toHaveBeenCalled();
       // No agent invocation, no DMs.
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
       // Dedicated toast (de) — NOT the generic retry shape.
       expect(answerCallback).toHaveBeenCalledWith(
@@ -2800,7 +2800,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       const requester = makeVolunteer({ language: "de" });
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -2835,7 +2835,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(res.status).toBe(204);
       expect(acceptReceptionRequest).toHaveBeenCalledTimes(1);
       expect(editGroupCard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
       expect(answerCallback).toHaveBeenCalledWith(
         "cb_abc",
@@ -2856,7 +2856,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       });
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -2922,7 +2922,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(stripKeyboard).toHaveBeenCalledWith(-100123, 555);
       expect(editGroupCard).toHaveBeenCalledTimes(1);
       expect(sendDirectMessage).toHaveBeenCalledTimes(2);
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(answerCallback).toHaveBeenCalledTimes(2);
     });
 
@@ -2967,7 +2967,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
     it("localizes the failure toast to the volunteer's stored Resident.language (en) when acceptReceptionRequest throws (v2.1 Bug 3 / #95)", async () => {
       const englishVolunteer = makeVolunteer({ language: "en" });
-      const { deps, acceptReceptionRequest, answerCallback, sendToAsh } =
+      const { deps, acceptReceptionRequest, answerCallback, sendToEve } =
         buildDeps({
           isRegisteredResident: true,
           registeredResident: englishVolunteer,
@@ -2994,11 +2994,11 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         "cb_abc",
         "Something went wrong. Please try again.",
       );
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("falls back to Telegram's languageCode when the Resident record is null and the volunteer has no stored language (v2.1 Bug 3 / #95)", async () => {
-      const { deps, answerCallback, sendToAsh } = buildDeps({
+      const { deps, answerCallback, sendToEve } = buildDeps({
         isRegisteredResident: true,
         registeredResident: null, // null path; languageCode is the only signal
       });
@@ -3021,12 +3021,12 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         "cb_abc",
         "Bir şeyler ters gitti. Lütfen tekrar deneyin.",
       );
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("falls back to German when neither Resident.language nor Telegram languageCode is set (v2.1 Bug 3 / #95)", async () => {
       const volunteer = makeVolunteer({ language: undefined });
-      const { deps, acceptReceptionRequest, answerCallback, sendToAsh } =
+      const { deps, acceptReceptionRequest, answerCallback, sendToEve } =
         buildDeps({
           isRegisteredResident: true,
           registeredResident: volunteer,
@@ -3051,13 +3051,13 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         "cb_abc",
         "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
       );
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("FAILS LOUD when getRegisteredResident throws (Redis hiccup): toast, no DMs, no agent call, keyboard intact (v2.1 Bug 3 / #95)", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         acceptReceptionRequest,
         editGroupCard,
         answerCallback,
@@ -3086,7 +3086,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(res.status).toBe(204);
       expect(acceptReceptionRequest).not.toHaveBeenCalled();
       expect(editGroupCard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).not.toHaveBeenCalled();
       expect(answerCallback).toHaveBeenCalledWith(
         "cb_abc",
@@ -3097,7 +3097,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
 
     it("still sends both DMs when editGroupCard throws (state flip already landed) — #96 Part A: no agent invocation either way", async () => {
       const volunteer = makeVolunteer();
-      const { deps, sendToAsh, editGroupCard, sendDirectMessage } = buildDeps({
+      const { deps, sendToEve, editGroupCard, sendDirectMessage } = buildDeps({
         isRegisteredResident: true,
         registeredResident: volunteer,
       });
@@ -3117,7 +3117,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       );
 
       expect(editGroupCard).toHaveBeenCalledTimes(1);
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       // Both DMs still go out — the stale card can be reconciled
       // separately, but the volunteer + requester each get their
       // notification.
@@ -3189,7 +3189,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         groupCardChatId: null,
         groupCardMessageId: null,
       };
-      const { deps, sendToAsh, editGroupCard, sendDirectMessage } = buildDeps({
+      const { deps, sendToEve, editGroupCard, sendDirectMessage } = buildDeps({
         isRegisteredResident: true,
         registeredResident: volunteer,
         acceptResult: noCardResult,
@@ -3211,14 +3211,14 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       expect(editGroupCard).not.toHaveBeenCalled();
       // Both DMs still land — the channel doesn't need a card to
       // notify either party.
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(2);
     });
 
     it("rejects unregistered tappers with a German toast and leaves the keyboard intact", async () => {
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         stripKeyboard,
         answerCallback,
         isRegisteredResident,
@@ -3244,11 +3244,11 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         expect.stringMatching(/\/register/),
       );
       expect(stripKeyboard).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("treats a thrown isRegisteredResident lookup as unregistered (defensive)", async () => {
-      const { deps, sendToAsh, answerCallback, isRegisteredResident } =
+      const { deps, sendToEve, answerCallback, isRegisteredResident } =
         buildDeps();
       isRegisteredResident.mockRejectedValueOnce(new Error("redis exploded"));
 
@@ -3269,14 +3269,14 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         "cb_abc",
         expect.stringMatching(/\/register/),
       );
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
 
     it("does NOT consult isRegisteredResident for non-accept-group actions", async () => {
-      const { deps, sendToAsh, isRegisteredResident } = buildDeps();
+      const { deps, sendToEve, isRegisteredResident } = buildDeps();
 
       // remind_later is a legacy synthetic-path callback the channel
-      // doesn't intercept itself — it still hits sendToAsh, and the
+      // doesn't intercept itself — it still hits sendToEve, and the
       // accept-group registration check must not fire for it.
       await processInboundTelegramUpdate(
         makeRequest(
@@ -3291,11 +3291,11 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       );
 
       expect(isRegisteredResident).not.toHaveBeenCalled();
-      expect(sendToAsh).toHaveBeenCalledTimes(1);
+      expect(sendToEve).toHaveBeenCalledTimes(1);
     });
 
     it("still records the observation before the registration check (so /register flows learn the user)", async () => {
-      const { deps, recordTelegramObservation, sendToAsh } = buildDeps({
+      const { deps, recordTelegramObservation, sendToEve } = buildDeps({
         isRegisteredResident: false,
       });
 
@@ -3328,7 +3328,7 @@ describe("processInboundTelegramUpdate — callback_query", () => {
         languageCode: "de",
         chatId: -1001,
       });
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
     });
   });
 });
@@ -3373,7 +3373,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
   });
 
   it("hands the raw text to the agent on classifier verdict kind='other'", async () => {
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       classification: {
         kind: "other",
         confidence: "low",
@@ -3386,13 +3386,13 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     expect(message).toBe("Danke!");
     expect(createReceptionRequest).not.toHaveBeenCalled();
   });
 
   it("hands the raw text to the agent on kind='flow2-reception' but confidence < high", async () => {
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       classification: {
         kind: "flow2-reception",
         confidence: "medium",
@@ -3407,7 +3407,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     expect(message).toBe("Bin morgen nicht da");
     expect(createReceptionRequest).not.toHaveBeenCalled();
   });
@@ -3416,7 +3416,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
     const resident = dmRegisteredResident("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       waitUntil,
       createReceptionRequest,
@@ -3457,7 +3457,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
 
     // #100: agent NEVER runs on the Flow 2 success path. The channel
     // sent the deterministic ack DM in the requester's language.
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(waitUntil).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     const [chatId, text] = sendDirectMessage.mock.calls[0]!;
@@ -3469,7 +3469,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
 
   it("uses the resident's stored language for the ack DM when present (es)", async () => {
     const resident = dmRegisteredResident("es");
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage } = buildDeps({
       classification: {
         kind: "flow2-reception",
         carrier: "DHL",
@@ -3491,7 +3491,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Pregunté en el grupo — te aviso en cuanto alguien responda.",
     );
@@ -3502,7 +3502,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       ...dmRegisteredResident("de"),
       language: undefined,
     };
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage } = buildDeps({
       classification: {
         kind: "flow2-reception",
         carrier: "Hermes",
@@ -3524,14 +3524,14 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Asked in the group — I'll let you know as soon as someone says yes.",
     );
   });
 
   it("falls through to raw text when the caller is unregistered (createReceptionRequest needs a Resident)", async () => {
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       classification: {
         kind: "flow2-reception",
         carrier: "DHL",
@@ -3552,13 +3552,13 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     expect(message).toBe("Ich erwarte DHL und bin nicht da");
     expect(createReceptionRequest).not.toHaveBeenCalled();
   });
 
   it("falls through to raw text when the classifier throws (graceful degradation to v2 behaviour)", async () => {
-    const { deps, sendToAsh, classifyDmIntent, createReceptionRequest } =
+    const { deps, sendToEve, classifyDmIntent, createReceptionRequest } =
       buildDeps();
     classifyDmIntent.mockRejectedValueOnce(new Error("gateway timeout"));
 
@@ -3569,14 +3569,14 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     expect(message).toBe("anything");
     expect(createReceptionRequest).not.toHaveBeenCalled();
   });
 
   it("falls through to raw text when createReceptionRequest throws (e.g. Redis hiccup)", async () => {
     const resident = dmRegisteredResident("de");
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       classification: {
         kind: "flow2-reception",
         carrier: "DHL",
@@ -3598,7 +3598,7 @@ describe("processInboundTelegramUpdate — DM text → classify_dm_intent (v2.1 
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     // The agent gets the raw text — better to let the user retry than
     // to give them a [FLOW_2 DONE] ack for a card that was never posted.
     expect(message).toBe("Ich erwarte morgen DHL und bin nicht da");
@@ -3674,7 +3674,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     const resident = recipientResident("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       confirmPickup,
       listOpenPackagesForRecipient,
@@ -3703,7 +3703,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     expect(listOpenPackagesForRecipient).toHaveBeenCalledTimes(1);
     expect(confirmPickup).toHaveBeenCalledTimes(1);
     expect(confirmPickup).toHaveBeenCalledWith(resident, "pkg_42");
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
 
     // Two DMs: confirmation to the recipient + thanks to the holder.
     expect(sendDirectMessage).toHaveBeenCalledTimes(2);
@@ -3747,7 +3747,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
   it("0 open packages → sends 'no open packages' DM, does NOT call confirmPickup", async () => {
     const resident = recipientResident("de");
-    const { deps, sendToAsh, sendDirectMessage, confirmPickup } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage, confirmPickup } = buildDeps({
       classification: {
         kind: "pickup-confirmation",
         confidence: "high",
@@ -3770,7 +3770,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     );
 
     expect(confirmPickup).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Du hast aktuell kein offenes Paket bei mir.",
@@ -3820,7 +3820,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       const resident = recipientResident("de");
       const {
         deps,
-        sendToAsh,
+        sendToEve,
         sendDirectMessage,
         confirmPickup,
         listMatchedReceptionRequestsForRequester,
@@ -3855,7 +3855,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       );
       expect(getResidentByPlatformId).toHaveBeenCalledWith("300");
       expect(confirmPickup).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(1);
       expect(sendDirectMessage.mock.calls[0]![1]).toBe(
         "Dein Paket ist noch nicht da – Lukas Schmidt nimmt es für dich an. Ich melde mich, sobald sie es übergibt.",
@@ -3972,7 +3972,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
     it("matched RR + getResidentByPlatformId throws → falls back to volunteer-name-free phrasing (no regression)", async () => {
       const resident = recipientResident("de");
-      const { deps, sendDirectMessage, confirmPickup, sendToAsh } = buildDeps({
+      const { deps, sendDirectMessage, confirmPickup, sendToEve } = buildDeps({
         classification: {
           kind: "pickup-confirmation",
           confidence: "high",
@@ -3997,7 +3997,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       );
 
       expect(confirmPickup).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(1);
       expect(sendDirectMessage.mock.calls[0]![1]).toBe(
         "Dein Paket ist noch nicht da – ein:e Nachbar:in nimmt es für dich an. Ich melde mich, sobald es übergeben wird.",
@@ -4043,7 +4043,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
     it("listMatchedReceptionRequestsForRequester throws → falls back to pre-#122 'no open packages' DM (no regression)", async () => {
       const resident = recipientResident("de");
-      const { deps, sendDirectMessage, sendToAsh, confirmPickup } = buildDeps({
+      const { deps, sendDirectMessage, sendToEve, confirmPickup } = buildDeps({
         classification: {
           kind: "pickup-confirmation",
           confidence: "high",
@@ -4067,7 +4067,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       );
 
       expect(confirmPickup).not.toHaveBeenCalled();
-      expect(sendToAsh).not.toHaveBeenCalled();
+      expect(sendToEve).not.toHaveBeenCalled();
       expect(sendDirectMessage).toHaveBeenCalledTimes(1);
       expect(sendDirectMessage.mock.calls[0]![1]).toBe(
         "Du hast aktuell kein offenes Paket bei mir.",
@@ -4154,7 +4154,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
   it("2+ open packages → sends disambiguation DM pointing at per-package DM above, does NOT call confirmPickup (v2.1 #115)", async () => {
     const resident = recipientResident("de");
-    const { deps, sendToAsh, sendDirectMessage, confirmPickup } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage, confirmPickup } = buildDeps({
       classification: {
         kind: "pickup-confirmation",
         confidence: "high",
@@ -4180,7 +4180,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     );
 
     expect(confirmPickup).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Du hast mehrere offene Pakete. Bitte tippe [Abgeholt] in der entsprechenden DM oben — ich habe dir für jedes Paket eine eigene Nachricht geschickt.",
@@ -4193,7 +4193,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       new Error("already done"),
       { code: "PICKUP_ALREADY_DONE" },
     );
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage } = buildDeps({
       classification: {
         kind: "pickup-confirmation",
         confidence: "high",
@@ -4216,7 +4216,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Dieses Paket wurde schon abgeholt.",
@@ -4225,7 +4225,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
   it("confirmPickup throws generic error → sends retry DM, no agent fallthrough", async () => {
     const resident = recipientResident("de");
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage } = buildDeps({
       classification: {
         kind: "pickup-confirmation",
         confidence: "high",
@@ -4248,7 +4248,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Etwas ist schiefgelaufen. Bitte gleich nochmal versuchen.",
@@ -4257,7 +4257,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
   it("listOpenPackagesForRecipient throws → sends retry DM, no agent fallthrough", async () => {
     const resident = recipientResident("de");
-    const { deps, sendToAsh, sendDirectMessage, confirmPickup } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage, confirmPickup } = buildDeps({
       classification: {
         kind: "pickup-confirmation",
         confidence: "high",
@@ -4280,7 +4280,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     );
 
     expect(confirmPickup).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Etwas ist schiefgelaufen. Bitte gleich nochmal versuchen.",
@@ -4290,7 +4290,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
   it("unregistered caller → falls through to agent with raw text (no confirmPickup, no list)", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       confirmPickup,
       listOpenPackagesForRecipient,
@@ -4319,12 +4319,12 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     expect(confirmPickup).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
     // The agent gets the raw text; it'll typically ask the user to /register.
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    expect(sendToAsh.mock.calls[0]![0]).toBe("Hab abgeholt");
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    expect(sendToEve.mock.calls[0]![0]).toBe("Hab abgeholt");
   });
 
   it("medium-confidence pickup-confirmation → bounded 3-path VLC DM, NOT agent fallthrough (welcome-wall structural fix, Slice 5 / #136)", async () => {
-    // Pre-Slice-5 behaviour was a sendToAsh fallthrough — that's the v2
+    // Pre-Slice-5 behaviour was a sendToEve fallthrough — that's the v2
     // regression class #130 documented. The Slice 5 state-machine refactor
     // routes ALL classifier medium/low-conf verdicts for a registered
     // resident to `dm-text-vlc` (bounded VLC DM). The agent is never
@@ -4332,7 +4332,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
     const resident = recipientResident("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       confirmPickup,
       listOpenPackagesForRecipient,
@@ -4360,7 +4360,7 @@ describe("processInboundTelegramUpdate — DM-text pickup confirmation (v2.1 #11
 
     expect(listOpenPackagesForRecipient).not.toHaveBeenCalled();
     expect(confirmPickup).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![0]).toBe(200);
     expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
@@ -4523,7 +4523,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     const volunteer = melanieVolunteer("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
       listMatchedReceptionRequestsForVolunteer,
@@ -4563,7 +4563,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
       recipientHouseNumber: "12",
       carrier: "DHL",
     });
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
 
     // Two DMs: recipient (Anna, chatId=100) with [Abgeholt] keyboard,
     // and volunteer (Lukas, chatId=300) with the German ack.
@@ -4648,7 +4648,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     const volunteer = melanieVolunteer("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
       listMatchedReceptionRequestsForVolunteer,
@@ -4678,14 +4678,14 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
     // Fell through to the agent with the raw text.
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("2+ matched RRs as volunteer → fallthrough to agent (no register, no DMs)", async () => {
     const volunteer = melanieVolunteer("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
     } = buildDeps({
@@ -4720,13 +4720,13 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
 
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("unregistered caller → fallthrough to agent (no list, no register)", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
       listMatchedReceptionRequestsForVolunteer,
@@ -4757,7 +4757,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     expect(listMatchedReceptionRequestsForVolunteer).not.toHaveBeenCalled();
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("medium-confidence flow2-volunteer-early-arrival → bounded 3-path VLC DM, NOT agent fallthrough (welcome-wall structural fix, Slice 5 / #136)", async () => {
@@ -4768,7 +4768,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     const volunteer = melanieVolunteer("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
       listMatchedReceptionRequestsForVolunteer,
@@ -4798,14 +4798,14 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
 
     expect(listMatchedReceptionRequestsForVolunteer).not.toHaveBeenCalled();
     expect(registerPackage).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toMatch(/Etikett/i);
   });
 
   it("listMatchedReceptionRequestsForVolunteer throws → fallthrough to agent (no register, no DM)", async () => {
     const volunteer = melanieVolunteer("de");
-    const { deps, sendToAsh, sendDirectMessage, registerPackage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage, registerPackage } = buildDeps({
       classification: {
         kind: "flow2-volunteer-early-arrival",
         confidence: "high",
@@ -4829,14 +4829,14 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
 
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("registerPackage throws → sends retry DM to volunteer, NO agent invocation (handled)", async () => {
     const volunteer = melanieVolunteer("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       registerPackage,
     } = buildDeps({
@@ -4865,7 +4865,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     );
 
     expect(registerPackage).toHaveBeenCalledTimes(1);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     // Retry DM to the volunteer (chatId=300, German).
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![0]).toBe(300);
@@ -4949,7 +4949,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
       .fn()
       .mockImplementationOnce(() => Promise.reject(new Error("recipient blocked")))
       .mockResolvedValue(undefined);
-    const { deps, registerPackage, sendToAsh } = buildDeps({
+    const { deps, registerPackage, sendToEve } = buildDeps({
       classification: {
         kind: "flow2-volunteer-early-arrival",
         confidence: "high",
@@ -4979,7 +4979,7 @@ describe("processInboundTelegramUpdate — DM-text Flow 2 → Flow 1 volunteer e
     );
 
     expect(registerPackage).toHaveBeenCalledTimes(1);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     // Two attempts: recipient (rejected, swallowed) + volunteer ack.
     expect(sendDmMock).toHaveBeenCalledTimes(2);
     // Volunteer ack still sent.
@@ -5050,7 +5050,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
     const resident = dmRegisteredResident("de");
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       sendDirectMessage,
       waitUntil,
       createReceptionRequest,
@@ -5080,7 +5080,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
       expectedWindowEndAt: undefined,
     });
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(waitUntil).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
@@ -5090,7 +5090,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
 
   it("`/receive DHL morgen 14-16` parses args and forwards them to createReceptionRequest", async () => {
     const resident = dmRegisteredResident("de");
-    const { deps, sendToAsh, sendDirectMessage, createReceptionRequest } =
+    const { deps, sendToEve, sendDirectMessage, createReceptionRequest } =
       buildDeps({ registeredResident: resident });
 
     await processInboundTelegramUpdate(
@@ -5117,7 +5117,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
       2 * 60 * 60 * 1000,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Habe in der Gruppe gefragt — ich melde mich, sobald jemand zusagt.",
@@ -5126,7 +5126,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
 
   it("uses the resident's stored language for the ack DM (tr)", async () => {
     const resident = dmRegisteredResident("tr");
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, sendDirectMessage } = buildDeps({
       registeredResident: resident,
     });
 
@@ -5142,7 +5142,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage.mock.calls[0]![1]).toBe(
       "Gruba sordum — biri yanıt verince haber veririm.",
     );
@@ -5169,7 +5169,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
   });
 
   it("falls through to raw text when the caller is unregistered (no createReceptionRequest)", async () => {
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       registeredResident: null,
     });
 
@@ -5181,7 +5181,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
     );
 
     expect(createReceptionRequest).not.toHaveBeenCalled();
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     // The agent receives the raw /receive text and will typically ask
     // the user to /register first.
     expect(message).toBe("/receive DHL");
@@ -5189,7 +5189,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
 
   it("falls through to raw text when createReceptionRequest throws (Redis hiccup)", async () => {
     const resident = dmRegisteredResident("de");
-    const { deps, sendToAsh, createReceptionRequest } = buildDeps({
+    const { deps, sendToEve, createReceptionRequest } = buildDeps({
       registeredResident: resident,
     });
     createReceptionRequest.mockRejectedValueOnce(new Error("redis down"));
@@ -5201,7 +5201,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
       deps,
     );
 
-    const [message] = sendToAsh.mock.calls[0]!;
+    const [message] = sendToEve.mock.calls[0]!;
     expect(message).toBe("/receive DHL morgen");
   });
 
@@ -5225,8 +5225,8 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
     // in a group is off-topic (the classifier returns
     // `isPackageRegistration: false` by default in this test setup),
     // so the channel stays silent — both `createReceptionRequest`
-    // (Flow 2) and `sendToAsh` (agent) are bypassed.
-    const { deps, createReceptionRequest, sendToAsh } = buildDeps();
+    // (Flow 2) and `sendToEve` (agent) are bypassed.
+    const { deps, createReceptionRequest, sendToEve } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest({
@@ -5243,7 +5243,7 @@ describe("processInboundTelegramUpdate — /receive slash command (v2.1 Slice 2,
     );
 
     expect(createReceptionRequest).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("accepts /receive followed by a bot @-mention", async () => {
@@ -5291,7 +5291,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   // DM. The agent never runs. These cases pin that contract.
 
   it("`/register` slash with full args → one DM, no agent invocation, no group post", async () => {
-    const { deps, sendToAsh, sendDirectMessage, registerResident, waitUntil } =
+    const { deps, sendToEve, sendDirectMessage, registerResident, waitUntil } =
       buildDeps();
 
     const res = await processInboundTelegramUpdate(
@@ -5307,8 +5307,8 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     );
 
     expect(res.status).toBe(204);
-    // sendToAsh NEVER called — the agent is structurally bypassed.
-    expect(sendToAsh).not.toHaveBeenCalled();
+    // sendToEve NEVER called — the agent is structurally bypassed.
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(waitUntil).not.toHaveBeenCalled();
     // Lib write was driven from the channel.
     expect(registerResident).toHaveBeenCalledTimes(1);
@@ -5331,7 +5331,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("`/register` slash with a comma between name and address parses identically", async () => {
-    const { deps, registerResident, sendToAsh } = buildDeps();
+    const { deps, registerResident, sendToEve } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(
@@ -5345,7 +5345,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(registerResident).toHaveBeenCalledTimes(1);
     expect(registerResident.mock.calls[0]![0]).toMatchObject({
       name: "Anna-Sophie Meyer",
@@ -5355,7 +5355,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("free-text `Anna Müller, Hauptstrasse 12 Erdgeschoss Links` is handled deterministically (no agent)", async () => {
-    const { deps, sendToAsh, registerResident, classifyDmIntent } = buildDeps();
+    const { deps, sendToEve, registerResident, classifyDmIntent } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(
@@ -5369,7 +5369,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     // The classifier is also bypassed — we don't want to burn a Flow 2
     // classification on a registration inbound (the misfire that
     // produced the live-trace "Habe in der Gruppe gefragt …" duplicates).
@@ -5378,7 +5378,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("falls through to the classifier when free-text does not match the registration shape", async () => {
-    const { deps, sendToAsh, registerResident, classifyDmIntent } = buildDeps();
+    const { deps, sendToEve, registerResident, classifyDmIntent } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(
@@ -5396,11 +5396,11 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     // Classifier runs (and returns kind:"other" by default in this
     // suite), so the agent ultimately gets the raw text.
     expect(classifyDmIntent).toHaveBeenCalledTimes(1);
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
   });
 
   it("bare `/register` with no args → usage-hint DM, no agent invocation, no Resident write", async () => {
-    const { deps, sendToAsh, sendDirectMessage, registerResident } = buildDeps();
+    const { deps, sendToEve, sendDirectMessage, registerResident } = buildDeps();
 
     const res = await processInboundTelegramUpdate(
       makeRequest(
@@ -5415,7 +5415,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     );
 
     expect(res.status).toBe(204);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(registerResident).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     const [, text] = sendDirectMessage.mock.calls[0]!;
@@ -5425,7 +5425,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("`/start` (Telegram tap-to-start) → usage-hint DM, no agent invocation, no Resident write", async () => {
-    const { deps, sendToAsh, sendDirectMessage, registerResident } = buildDeps();
+    const { deps, sendToEve, sendDirectMessage, registerResident } = buildDeps();
 
     const res = await processInboundTelegramUpdate(
       makeRequest(
@@ -5440,7 +5440,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     );
 
     expect(res.status).toBe(204);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(registerResident).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     const [, text] = sendDirectMessage.mock.calls[0]!;
@@ -5449,7 +5449,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("`/start <deeplink-token>` is also caught — the token is ignored", async () => {
-    const { deps, sendToAsh, sendDirectMessage } = buildDeps();
+    const { deps, sendToEve, sendDirectMessage } = buildDeps();
 
     const res = await processInboundTelegramUpdate(
       makeRequest(
@@ -5464,7 +5464,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     );
 
     expect(res.status).toBe(204);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     const [, text] = sendDirectMessage.mock.calls[0]!;
     // English usage hint.
@@ -5551,7 +5551,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
   });
 
   it("falls through to the agent when registerResident throws (Redis hiccup)", async () => {
-    const { deps, sendToAsh, registerResident, sendDirectMessage } = buildDeps();
+    const { deps, sendToEve, registerResident, sendDirectMessage } = buildDeps();
     registerResident.mockRejectedValueOnce(new Error("redis down"));
 
     const res = await processInboundTelegramUpdate(
@@ -5566,13 +5566,13 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
       deps,
     );
 
-    // Returns 204 from the agent path (sendToAsh is mocked).
+    // Returns 204 from the agent path (sendToEve is mocked).
     expect(res.status).toBe(204);
     // Lib was attempted.
     expect(registerResident).toHaveBeenCalledTimes(1);
     // The hiccup fell through to the agent — the user gets *some*
     // response even when Redis is down.
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
     // No deterministic confirmation DM — the lib write failed, so we
     // cannot render the resident-specific confirmation. The agent's
     // outbound drain handles the user-facing apology.
@@ -5588,7 +5588,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     // catch could silently swallow Redis hiccups again.
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const { deps, registerResident, sendToAsh } = buildDeps();
+      const { deps, registerResident, sendToEve } = buildDeps();
       const libError = new Error("redis down");
       registerResident.mockRejectedValueOnce(libError);
 
@@ -5606,7 +5606,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
 
       // Fallthrough: agent took over the turn.
       expect(res.status).toBe(204);
-      expect(sendToAsh).toHaveBeenCalledTimes(1);
+      expect(sendToEve).toHaveBeenCalledTimes(1);
 
       // The diagnostic log must include chatId, fromUserId, and the
       // underlying error so on-call can identify the failing inbound.
@@ -5671,10 +5671,10 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     // v2.1 #106 Slice 1: post-#106 a group `/register` goes through
     // the Flow 1 classifier (default mock verdict: not a package
     // registration → silent). Both `registerResident` (Slice 0
-    // registration path) and `sendToAsh` (agent) are bypassed —
+    // registration path) and `sendToEve` (agent) are bypassed —
     // registration is still a 1:1 DM-only onboarding flow, just now
     // the group text path is also fully channel-handled.
-    const { deps, sendToAsh, registerResident } = buildDeps();
+    const { deps, sendToEve, registerResident } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest({
@@ -5691,7 +5691,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
     );
 
     expect(registerResident).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("confirmation DM language coverage — en/es/tr also render in their locale", async () => {
@@ -5766,7 +5766,7 @@ describe("processInboundTelegramUpdate — registration (v2.1 #97 — channel-de
 
 describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () => {
   // The channel sets the inbound shape on the active OTel span BEFORE
-  // every `sendToAsh` call so Vercel's Agent Runs view can populate the
+  // every `sendToEve` call so Vercel's Agent Runs view can populate the
   // Trigger column. The dep is optional (so existing tests / the spike
   // can opt out by omitting it); when supplied the factory wires a real
   // implementation that delegates to `setTelegramTriggerAttribute`.
@@ -5775,36 +5775,36 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
   // raw inbound shape — because v2.1's channel-deterministic routes
   // intercept many Flow 2 / registration / volunteer-accept inbounds
   // before they reach the agent. Only surfaces that still call
-  // `sendToAsh` get attribution.
+  // `sendToEve` get attribution.
 
   it("free-text DM (classifier fallthrough) → telegram.text-dm", async () => {
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps();
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(dmUpdate({ chatId: 1, text: "Hallo", fromUserId: 99 })),
       deps,
     );
 
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
     expect(setTriggerAttribute).toHaveBeenCalledWith("telegram.text-dm");
     // Attribute set BEFORE the agent runs so it lands on the active
-    // span before Ash opens its `ash.turn` child.
+    // span before Eve opens its `eve.turn` child.
     expect(setTriggerAttribute.mock.invocationCallOrder[0]!).toBeLessThan(
-      sendToAsh.mock.invocationCallOrder[0]!,
+      sendToEve.mock.invocationCallOrder[0]!,
     );
   });
 
   it("group text message → channel-deterministic; agent is NOT invoked on the default-silent classifier verdict (v2.1 #106)", async () => {
     // v2.1 #106 Slice 1: group text always goes through the Flow 1
     // classifier first. With the default `isPackageRegistration:
-    // false` verdict the channel stays silent — `sendToAsh` is NOT
+    // false` verdict the channel stays silent — `sendToEve` is NOT
     // called, and `setTriggerAttribute("telegram.group")` is NOT
     // set (the attribute is only stamped on inbounds the channel
     // hands to the agent, per #99). The previous "every group text
     // becomes a `telegram.group` Agent Runs row" behaviour is gone
-    // and that's the point — group chat noise no longer burns Ash
+    // and that's the point — group chat noise no longer burns Eve
     // turns.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps();
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps();
 
     const groupUpdate = {
       update_id: 1,
@@ -5819,7 +5819,7 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(groupUpdate), deps);
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
@@ -5827,11 +5827,11 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
     // v2.1 #107 Slice 2 inverted the prior invariant: group photos
     // are now fully channel-deterministic on the happy path. On
     // high-confidence parse_label + registered-resident recipient,
-    // `sendToAsh` is NEVER called, so `setTriggerAttribute` is NEVER
+    // `sendToEve` is NEVER called, so `setTriggerAttribute` is NEVER
     // set either. Regression: ensures channel-deterministic paths
     // don't pollute the dashboard with phantom Trigger entries on
     // rows that have no turns.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps({
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps({
       registeredResident: {
         id: "99",
         name: "Anna",
@@ -5863,17 +5863,17 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(photoUpdate), deps);
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
   it("DM photo recovery fallthrough (low-confidence parse handled by channel) → handled, no agent invocation", async () => {
     // DM photo low-confidence is handled by the channel deterministically
-    // per #100 — `sendToAsh` is NEVER called, so the trigger attribute
+    // per #100 — `sendToEve` is NEVER called, so the trigger attribute
     // is NEVER set. Regression: ensures channel-deterministic paths
     // don't pollute the dashboard with phantom Trigger entries on rows
     // that have no turns.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps({
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps({
       parsedPackagePhoto: {
         kind: "unknown",
         confidence: "low",
@@ -5907,7 +5907,7 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(dmPhoto), deps);
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
@@ -5915,7 +5915,7 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
     // Unregistered caller on /receive → channel falls through to the
     // agent so the Onboarding stanza can ask them to /register first.
     // Trigger attribute should describe what the channel handed off.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps({
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps({
       registeredResident: null,
     });
 
@@ -5931,17 +5931,17 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
       deps,
     );
 
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
     expect(setTriggerAttribute).toHaveBeenCalledWith("telegram.slash-receive");
   });
 
   it("callback_query confirm_pickup → NOT attributed (v2.1 #108 — channel handles deterministically)", async () => {
     // The pre-#108 surface attributed `telegram.callback-confirm-pickup`
-    // because the tap fell through to `sendToAsh`. After #108 the
-    // channel handles the tap end-to-end and never calls `sendToAsh`
-    // on this path — so there is no `ash.turn` row to attribute,
+    // because the tap fell through to `sendToEve`. After #108 the
+    // channel handles the tap end-to-end and never calls `sendToEve`
+    // on this path — so there is no `eve.turn` row to attribute,
     // and the trigger attribute must not be set.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps({
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps({
       registeredResident: {
         id: "99",
         name: "Tapper",
@@ -5973,12 +5973,12 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(cbUpdate), deps);
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
   it("callback_query non-confirm-pickup actions → telegram.callback (generic bucket)", async () => {
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps();
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps();
 
     const cbUpdate = {
       update_id: 1,
@@ -5996,16 +5996,16 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(cbUpdate), deps);
 
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
+    expect(sendToEve).toHaveBeenCalledTimes(1);
     expect(setTriggerAttribute).toHaveBeenCalledWith("telegram.callback");
   });
 
-  it("volunteer-accept tap (channel-deterministic per #89/#96) → no attribute, no sendToAsh", async () => {
+  it("volunteer-accept tap (channel-deterministic per #89/#96) → no attribute, no sendToEve", async () => {
     // The accept_reception_group callback runs its own deterministic
     // flow (lib write + edit card + send 2 DMs) and NEVER calls
-    // `sendToAsh`. Therefore it must also never call
-    // `setTriggerAttribute` — there's no `ash.turn` row for it.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps({
+    // `sendToEve`. Therefore it must also never call
+    // `setTriggerAttribute` — there's no `eve.turn` row for it.
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps({
       isRegisteredResident: true,
     });
 
@@ -6025,14 +6025,14 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
 
     await processInboundTelegramUpdate(makeRequest(cbUpdate), deps);
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
-  it("registration DM (channel-deterministic per #97) → no attribute, no sendToAsh", async () => {
+  it("registration DM (channel-deterministic per #97) → no attribute, no sendToEve", async () => {
     // `/register` is intercepted by the channel; the agent never runs,
     // so no Trigger column entry should be created.
-    const { deps, sendToAsh, setTriggerAttribute } = buildDeps();
+    const { deps, sendToEve, setTriggerAttribute } = buildDeps();
 
     await processInboundTelegramUpdate(
       makeRequest(
@@ -6046,7 +6046,7 @@ describe("processInboundTelegramUpdate — setTriggerAttribute (v2.1 #99)", () =
       deps,
     );
 
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
     expect(setTriggerAttribute).not.toHaveBeenCalled();
   });
 
@@ -6095,7 +6095,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
   it("on high-confidence classifier verdict + registered-resident recipient: calls registerPackage + posts announce-only group ack + DMs recipient with [Abgeholt] keyboard (v2.1 #114: no group keyboard), no agent invocation", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       classifyGroupMessage,
       registerPackage,
       sendDirectMessage,
@@ -6126,7 +6126,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     // one to the recipient (carries the [Abgeholt] keyboard).
     expect(sendDirectMessage).toHaveBeenCalledTimes(2);
     // Agent is NEVER invoked on this path.
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
 
     // Group ack: posted to the inbound chat id (the group). v2.1
     // #114 regression pin: NO inline keyboard on the group ack.
@@ -6157,7 +6157,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
   it("v2.1 #116 — on Flow 2 fulfillment linkage (receptionRequestFulfilled !== null): suppresses the group ack, DMs the holder a private confirmation, still DMs the recipient with the [Abgeholt] keyboard", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       registerPackage,
       sendDirectMessage,
     } = buildDeps({
@@ -6222,7 +6222,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     expect(registerPackage).toHaveBeenCalledTimes(1);
     // Two DMs only: holder confirmation + recipient DM. No group ack.
     expect(sendDirectMessage).toHaveBeenCalledTimes(2);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
 
     // Holder confirmation: sent to the holder's platformId, NOT to
     // the group chat id (-100).
@@ -6248,7 +6248,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
   });
 
   it("stays silent + does NOT invoke the agent when the classifier returns isPackageRegistration: false (off-topic group chat)", async () => {
-    const { deps, sendToAsh, registerPackage, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, registerPackage, sendDirectMessage } = buildDeps({
       groupClassification: {
         isPackageRegistration: false,
         recipients: [],
@@ -6264,13 +6264,13 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
 
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("on medium-conf + recipient resolves to a Resident: registers deterministically (treats medium as high when second signal converges, v2.1 #109)", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       resolveRecipient,
       registerPackage,
       sendDirectMessage,
@@ -6304,13 +6304,13 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     expect(registerPackage).toHaveBeenCalledTimes(1);
     // Group ack + recipient DM, no agent invocation.
     expect(sendDirectMessage).toHaveBeenCalledTimes(2);
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("on medium-conf + recipient does NOT resolve to a Resident: falls through with [FLOW_1 CLARIFICATION reason=low-conf], no Package write (v2.1 #109)", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       resolveRecipient,
       registerPackage,
       sendDirectMessage,
@@ -6335,8 +6335,8 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
     // Clarification synthetic to the agent.
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    const [synthetic] = sendToAsh.mock.calls[0]!;
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    const [synthetic] = sendToEve.mock.calls[0]!;
     expect(synthetic).toContain("[FLOW_1 CLARIFICATION");
     expect(synthetic).toContain("reason=low-conf");
   });
@@ -6344,7 +6344,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
   it("on medium-conf + 2+ recipients: falls through with reason=ambiguous-multi, no Package writes (v2.1 #109)", async () => {
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       resolveRecipient,
       registerPackage,
       sendDirectMessage,
@@ -6374,13 +6374,13 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     expect(resolveRecipient).not.toHaveBeenCalled();
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    const [synthetic] = sendToAsh.mock.calls[0]!;
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    const [synthetic] = sendToEve.mock.calls[0]!;
     expect(synthetic).toContain("reason=ambiguous-multi");
   });
 
   it("on isPackageRegistration:true + 0 recipients: falls through with reason=missing-recipient (v2.1 #109)", async () => {
-    const { deps, sendToAsh, registerPackage } = buildDeps({
+    const { deps, sendToEve, registerPackage } = buildDeps({
       registeredResident: holderResident(),
       groupClassification: {
         isPackageRegistration: true,
@@ -6396,13 +6396,13 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     );
 
     expect(registerPackage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    const [synthetic] = sendToAsh.mock.calls[0]!;
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    const [synthetic] = sendToEve.mock.calls[0]!;
     expect(synthetic).toContain("reason=missing-recipient");
   });
 
   it("on low-conf + isPackageRegistration:true: falls through with reason=low-conf (v2.1 #109)", async () => {
-    const { deps, sendToAsh, registerPackage } = buildDeps({
+    const { deps, sendToEve, registerPackage } = buildDeps({
       registeredResident: holderResident(),
       groupClassification: {
         isPackageRegistration: true,
@@ -6420,13 +6420,13 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     );
 
     expect(registerPackage).not.toHaveBeenCalled();
-    expect(sendToAsh).toHaveBeenCalledTimes(1);
-    const [synthetic] = sendToAsh.mock.calls[0]!;
+    expect(sendToEve).toHaveBeenCalledTimes(1);
+    const [synthetic] = sendToEve.mock.calls[0]!;
     expect(synthetic).toContain("reason=low-conf");
   });
 
   it("stays silent on classifier outage (both primary + fallback errored)", async () => {
-    const { deps, sendToAsh, registerPackage, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, registerPackage, sendDirectMessage } = buildDeps({
       groupClassificationError: new Error("model outage"),
     });
 
@@ -6437,7 +6437,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
 
     expect(registerPackage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("DMs the unregistered holder a /register nudge when registerPackage throws REGISTER_PACKAGE_HOLDER_NOT_REGISTERED — silent in the group", async () => {
@@ -6446,7 +6446,7 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     });
     const {
       deps,
-      sendToAsh,
+      sendToEve,
       registerPackage,
       sendDirectMessage,
     } = buildDeps({
@@ -6478,11 +6478,11 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     const [nudgeChatId, nudgeText] = sendDirectMessage.mock.calls[0]!;
     expect(nudgeChatId).toBe(999);
     expect(nudgeText).toContain("/register");
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("on high-conf + recipient resolution 'unknown': posts the deterministic group question (📦 Paket für X – kennt jemand X?), no agent invocation (v2.1 #109)", async () => {
-    const { deps, sendToAsh, registerPackage, sendDirectMessage } = buildDeps({
+    const { deps, sendToEve, registerPackage, sendDirectMessage } = buildDeps({
       registeredResident: holderResident(),
       groupClassification: {
         isPackageRegistration: true,
@@ -6531,11 +6531,11 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
     const [chatId, text] = sendDirectMessage.mock.calls[0]!;
     expect(chatId).toBe(-100);
     expect(text).toBe("📦 Paket für Stranger – kennt jemand Stranger?");
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 
   it("anonymous group post (no fromUserId) stays silent — classifier is not even called", async () => {
-    const { deps, sendToAsh, classifyGroupMessage, sendDirectMessage } =
+    const { deps, sendToEve, classifyGroupMessage, sendDirectMessage } =
       buildDeps();
 
     await processInboundTelegramUpdate(
@@ -6554,6 +6554,6 @@ describe("processInboundTelegramUpdate — Flow 1 group text (v2.1 #106 Slice 1 
 
     expect(classifyGroupMessage).not.toHaveBeenCalled();
     expect(sendDirectMessage).not.toHaveBeenCalled();
-    expect(sendToAsh).not.toHaveBeenCalled();
+    expect(sendToEve).not.toHaveBeenCalled();
   });
 });

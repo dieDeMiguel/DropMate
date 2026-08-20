@@ -21,7 +21,7 @@
  *   Slice 5 (#90) hard-deleted the legacy agent-tool wrappers so the
  *   channel layer is the only call site.
  *
- *   No `getSession()` / Ash context dependency: every input is supplied
+ *   No `getSession()` / Eve context dependency: every input is supplied
  *   by the caller, so the same functions are trivially testable and
  *   trivially callable from any context (channel handler, schedule).
  *

@@ -1,7 +1,7 @@
 .vercel
 .env*.local
 node_modules
-.ash
+.eve
 .swc
 .output
 .workflow-data

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Session } from "experimental-ash/channels";
+import type { Session } from "eve/channels";
 
 import {
   TELEGRAM_SESSION_FAILED_REPLY,
@@ -10,7 +10,7 @@ import {
 type StreamEvent = { type: string; data: unknown };
 
 /**
- * Build a fake Ash `Session` whose `getEventStream()` returns a
+ * Build a fake Eve `Session` whose `getEventStream()` returns a
  * `ReadableStream` driven by `events`. Each entry is yielded once
  * then the stream closes — which is what the production stream does
  * when the turn completes.
@@ -18,7 +18,6 @@ type StreamEvent = { type: string; data: unknown };
 function makeSession(events: StreamEvent[]): Session {
   return {
     id: "sess_test",
-    continuationToken: "tg:42",
     async getEventStream(): Promise<ReadableStream<StreamEvent>> {
       return new ReadableStream<StreamEvent>({
         start(controller) {
@@ -155,7 +154,6 @@ describe("drainSessionToTelegram", () => {
     const logError = vi.fn();
     const session: Session = {
       id: "sess_err",
-      continuationToken: "tg:1",
       async getEventStream() {
         throw new Error("stream unavailable");
       },
@@ -324,7 +322,6 @@ describe("drainSessionToTelegram", () => {
     });
     const session: Session = {
       id: "sess_lock",
-      continuationToken: "tg:1",
       async getEventStream() {
         return stream;
       },

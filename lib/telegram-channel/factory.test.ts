@@ -9,7 +9,7 @@
  * cases here verify the plumbing itself:
  *
  *   - the factory accepts the documented config shape and returns
- *     a truthy channel value the Ash runtime can consume,
+ *     a truthy channel value the Eve runtime can consume,
  *   - two factory calls with different configs return independent
  *     channel objects (no shared mutable state, so multi-bot
  *     deployment works),
@@ -34,7 +34,7 @@ describe("telegramChannel", () => {
     webhookSecret: "webhook-secret-abc",
   };
 
-  it("returns a truthy channel object the Ash runtime can mount", () => {
+  it("returns a truthy channel object the Eve runtime can mount", () => {
     const channel = telegramChannel(config);
 
     expect(channel).toBeTruthy();

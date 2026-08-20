@@ -12,7 +12,7 @@
  *     process-wide bus iff we're inside a `runWithTrace` scope. Outside
  *     a scope it's a no-op, so instrumentation never crashes (or even
  *     allocates) code paths that haven't entered the tracer yet — e.g.
- *     unit tests, cron schedules, the built-in Ash API channel.
+ *     unit tests, cron schedules, the built-in Eve API channel.
  *
  *   - `subscribe(handler)` — registers a listener for emitted events.
  *     The SSE route uses this to push events to the browser; tests use
@@ -25,7 +25,7 @@
  *     overkill and adds infra surface for nothing.
  *   - Sticking the bus on `globalThis.__dropmateTraceBus` survives
  *     module-graph duplication that hot-reloaders sometimes cause
- *     (`ash dev`'s Nitro watcher reloads route modules but not the
+ *     (`eve dev`'s Nitro watcher reloads route modules but not the
  *     global scope). One bus instance per process is what we want.
  *
  * Distinct from the `trigger` OTel span attribute (see

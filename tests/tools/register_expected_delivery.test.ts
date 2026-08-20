@@ -7,7 +7,7 @@ const residentStore = vi.hoisted(() => new Map<string, Resident>());
 const packageStore = vi.hoisted(() => new Map<string, Package>());
 const streetIndex = vi.hoisted(() => new Map<string, Set<string>>());
 
-vi.mock("experimental-ash/context", () => ({
+vi.mock("eve/context", () => ({
   getSession: () => sessionMock.value,
 }));
 
@@ -86,7 +86,7 @@ async function runExecute(input: Record<string, unknown>) {
     input: unknown,
     options: unknown,
   ) => Promise<unknown>;
-  return execute(input, { toolCallId: "call-1", messages: [] });
+  return execute(input, { session: sessionMock.value });
 }
 
 describe("register_expected_delivery", () => {

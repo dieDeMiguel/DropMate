@@ -481,7 +481,7 @@ function callbackAgentActions(
     Action.answerCallback(cb.callbackId),
     Action.stripKeyboard(cb.chatId, cb.messageId),
     Action.setTriggerAttribute("telegram.callback"),
-    Action.sendToAsh(synthetic, auth, `tg:${cb.chatId}`, {
+    Action.sendToEve(synthetic, auth, `tg:${cb.chatId}`, {
       chatId: cb.chatId,
       isGroup: cb.isGroup,
       fromUserId: cb.fromUserId,
@@ -897,7 +897,7 @@ function dmTextVlcActions(
 ): Action[] {
   // Welcome-wall fix (#136): a registered resident hitting medium/low
   // classifier confidence gets the bounded 3-path VLC recovery DM, NOT a
-  // sendToAsh fallthrough. The agent has no output channel on this branch
+  // sendToEve fallthrough. The agent has no output channel on this branch
   // — the v2 welcome-wall regression class is now structurally impossible.
   return [
     Action.sendDirectMessage(
@@ -932,7 +932,7 @@ function dmTextAgentActions(
   return [
     Action.setTriggerAttribute("telegram.text-dm"),
     Action.emitTrace("agent", "start", { trigger: "telegram.text-dm" }),
-    Action.sendToAsh(
+    Action.sendToEve(
       inbound.text,
       buildDmAuth(inbound),
       `tg:${inbound.chatId}`,
@@ -972,7 +972,7 @@ function dmReceiveCmdAgentActions(
   return [
     Action.setTriggerAttribute("telegram.slash-receive"),
     Action.emitTrace("agent", "start", { trigger: "telegram.slash-receive" }),
-    Action.sendToAsh(
+    Action.sendToEve(
       inbound.text,
       buildDmAuth(inbound),
       `tg:${inbound.chatId}`,
@@ -1027,7 +1027,7 @@ function groupTextClarificationActions(
   return [
     Action.setTriggerAttribute("telegram.group"),
     Action.emitTrace("agent", "start", { trigger: "telegram.group" }),
-    Action.sendToAsh(synthetic, auth, `tg:${inbound.chatId}`, {
+    Action.sendToEve(synthetic, auth, `tg:${inbound.chatId}`, {
       chatId: inbound.chatId,
       isGroup: inbound.isGroup,
       fromUserId: inbound.fromUserId,

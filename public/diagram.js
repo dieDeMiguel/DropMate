@@ -9,8 +9,8 @@
  *
  *   - The whole pipeline runs on Vercel primitives. Box labels name
  *     primitives, not application-internal roles.
- *   - TELEGRAM (external) → ASH CHANNEL (telegram.ts) is the inbound.
- *   - ASH TOOLS / ASH AGENT / VERCEL AI GATEWAY / ASH SCHEDULES are
+ *   - TELEGRAM (external) → EVE CHANNEL (telegram.ts) is the inbound.
+ *   - EVE TOOLS / EVE AGENT / VERCEL AI GATEWAY / EVE SCHEDULES are
  *     the four primitives the channel can hand off to.
  *   - VERCEL AI GATEWAY has TWO model badges (gemini-2.5-flash and
  *     claude-opus-4.7) that ignite independently — gemini on
@@ -37,7 +37,7 @@ const ORIGIN_IGNITE_MS = 1500;
  *
  * `box` is either a string (single target) or an array (multi-target,
  * for stages that light a primary box AND a child badge — e.g. `agent`
- * lights both the ASH AGENT box and the claude-opus-4.7 badge inside
+ * lights both the EVE AGENT box and the claude-opus-4.7 badge inside
  * the VERCEL AI GATEWAY frame). The first id in the array is the
  * "primary" — error flashes target it.
  *
@@ -48,17 +48,17 @@ const ORIGIN_IGNITE_MS = 1500;
  *
  * Stage → primitive mapping (per #124 issue body):
  *
- *   channel       → ASH CHANNEL
+ *   channel       → EVE CHANNEL
  *   classifier    → AI GATEWAY (gemini-2.5-flash badge)
  *   vision        → AI GATEWAY (gemini-2.5-flash badge)
- *   agent         → ASH AGENT + AI GATEWAY (claude-opus-4.7 badge)
- *   flow1         → ASH TOOLS
- *   flow2         → ASH TOOLS
+ *   agent         → EVE AGENT + AI GATEWAY (claude-opus-4.7 badge)
+ *   flow1         → EVE TOOLS
+ *   flow2         → EVE TOOLS
  *   dm            → TELEGRAM (return cable)
- *   registration  → ASH TOOLS
- *   pickup        → ASH TOOLS         (forward-looking; not emitted today)
+ *   registration  → EVE TOOLS
+ *   pickup        → EVE TOOLS         (forward-looking; not emitted today)
  *   redis         → UPSTASH REDIS     (forward-looking; not emitted today)
- *   schedule      → ASH SCHEDULES     (wired in #125 Slice 2)
+ *   schedule      → EVE SCHEDULES     (wired in #125 Slice 2)
  */
 export const STAGE_PLAN = Object.freeze({
   channel:      { box: "channel", cable: "cable-telegram-channel" },

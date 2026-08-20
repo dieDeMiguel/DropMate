@@ -23,7 +23,7 @@
  *     "read env on every request" behaviour goes away. Misconfiguration
  *     surfaces at boot rather than on the first inbound message.
  *
- * Multi-bot deployment becomes trivial: a single Ash app can mount
+ * Multi-bot deployment becomes trivial: a single Eve app can mount
  * `telegramChannel({ token: BOT_A, webhookSecret: SECRET_A })` and
  * `telegramChannel({ token: BOT_B, webhookSecret: SECRET_B })` at
  * different routes by parameterising the factory's POST path —
@@ -33,7 +33,7 @@
  * @see agent/channels/telegram.ts — the one-line caller (slice 3)
  */
 
-import { defineChannel, GET, POST } from "experimental-ash/channels";
+import { defineChannel, GET, POST } from "eve/channels";
 
 import classifyDmIntentTool from "../../agent/tools/classify_dm_intent.js";
 import classifyGroupMessageTool from "../../agent/tools/classify_group_message.js";
@@ -98,7 +98,7 @@ export interface TelegramChannelConfig {
  * with the supplied Bot API token + webhook secret.
  *
  * Returns whatever `defineChannel` returns — the same value the
- * spike webhook currently `export default`s. The Ash runtime
+ * spike webhook currently `export default`s. The Eve runtime
  * discovers channels via the default export of files under
  * `agent/channels/`, so the one-line caller in slice 3 is literally
  * `export default telegramChannel({ ... })`.
@@ -157,7 +157,7 @@ export function telegramChannel(config: TelegramChannelConfig) {
       ),
       POST<TelegramChannelState>(
         "/api/telegram",
-        async (req, { send, waitUntil }) => {
+        async (req, { from, waitUntil }) => {
           // The proxy URL must be absolute (the AI Gateway fetches it
           // server-side, not from the user's browser). Capture the
           // origin from the inbound webhook so the URL works on both
@@ -177,7 +177,11 @@ export function telegramChannel(config: TelegramChannelConfig) {
           return runWithTrace({ traceId, kind }, () =>
           processInboundTelegramUpdate(req, {
             expectedSecret: webhookSecret,
-            sendToAsh: send,
+            sendToEve: (message, options) =>
+              from(options.address).send(message, {
+                auth: options.auth,
+                state: options.state,
+              }),
             waitUntil,
             drainSession: (session, chatId) =>
               drainSessionToTelegram(session, chatId, { token }),

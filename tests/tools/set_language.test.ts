@@ -5,7 +5,7 @@ import type { Resident } from "../../lib/redis.js";
 const sessionMock = vi.hoisted(() => ({ value: null as unknown }));
 const residentStore = vi.hoisted(() => new Map<string, Resident>());
 
-vi.mock("experimental-ash/context", () => ({
+vi.mock("eve/context", () => ({
   getSession: () => sessionMock.value,
 }));
 
@@ -93,7 +93,7 @@ async function runExecute(input: Record<string, unknown>) {
     input: unknown,
     options: unknown,
   ) => Promise<unknown>;
-  return execute(input, { toolCallId: "call-1", messages: [] });
+  return execute(input, { session: sessionMock.value });
 }
 
 describe("set_language", () => {

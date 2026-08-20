@@ -19,7 +19,7 @@
  * No session auth — schedules run from cron.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import {

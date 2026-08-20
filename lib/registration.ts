@@ -28,7 +28,7 @@
  * The channel calls `registerResident(caller, input)` from
  * `process-update.ts` BEFORE the Flow 2 classifier path. On success it
  * sends ONE deterministic confirmation DM (`buildConfirmationDm`) and
- * SKIPS `sendToAsh` entirely so the welcome wall cannot fire.
+ * SKIPS `sendToEve` entirely so the welcome wall cannot fire.
  *
  * Existing-record preservation matches `agent/tools/register_resident.ts`:
  * `id`, `registeredAt`, `language`, `availabilityPatterns` survive a
@@ -209,7 +209,7 @@ function collapseWhitespace(s: string): string {
  * Inputs for `registerResident`. Mirrors `ParsedRegistration` plus the
  * caller's Telegram identity — the platform-side principal that
  * `register_resident` would normally read from `getSession()`. Passing
- * it explicitly here lets the channel handler stay decoupled from Ash
+ * it explicitly here lets the channel handler stay decoupled from Eve
  * runtime context.
  */
 export interface RegisterResidentInput {

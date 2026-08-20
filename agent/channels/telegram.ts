@@ -5,12 +5,12 @@
  *
  *   - `verify.ts`         — webhook signature check
  *   - `inbound.ts`        — raw-update → canonical message narrowing
- *   - `outbound.ts`       — Ash session event stream → Telegram replies
+ *   - `outbound.ts`       — Eve session event stream → Telegram replies
  *   - `send.ts`           — Bot API `sendMessage` primitive
  *   - `process-update.ts` — full inbound pipeline orchestrator
  *   - `factory.ts`        — `telegramChannel({ token, webhookSecret })`
  *
- * Ash discovers channels via the default export of files under
+ * Eve discovers channels via the default export of files under
  * `agent/channels/`, so this file's only job is to construct the
  * channel with the deployment's bot token + webhook secret and
  * export it. Multi-bot deployments mount additional `telegramChannel(...)`

@@ -22,7 +22,7 @@
  * @see docs/adr/0001-state-machine-engine.md
  */
 
-import type { Session } from "experimental-ash/channels";
+import type { Session } from "eve/channels";
 
 import type {
   AcceptReceptionRequestInput,
@@ -73,11 +73,11 @@ import type { TelegramChannelState, TelegramSessionAuth, TelegramTriggerKind } f
 export interface ProcessUpdateDeps {
   /** Expected `X-Telegram-Bot-Api-Secret-Token` value. */
   readonly expectedSecret: string | undefined;
-  readonly sendToAsh: (
+  readonly sendToEve: (
     message: string,
     options: {
       readonly auth: TelegramSessionAuth | null;
-      readonly continuationToken: string;
+      readonly address: string;
       readonly state: TelegramChannelState;
     },
   ) => Promise<Session>;
@@ -335,9 +335,9 @@ async function fallbackToAgent(
             ? { languageCode: msg.fromLanguageCode }
             : {},
         };
-  const session = await deps.sendToAsh(msg.text, {
+  const session = await deps.sendToEve(msg.text, {
     auth,
-    continuationToken: `tg:${msg.chatId}`,
+    address: `tg:${msg.chatId}`,
     state: {
       chatId: msg.chatId,
       isGroup: msg.isGroup,

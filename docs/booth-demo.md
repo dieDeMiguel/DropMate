@@ -8,18 +8,18 @@ served by `lib/telegram-channel/trace-routes.ts`.
 
 The diagram boxes name Vercel primitives, not application-internal
 roles. The story a sales-engineering audience walks away with: an
-Ash agent on Vercel takes very few primitives to ship.
+Eve agent on Vercel takes very few primitives to ship.
 
 | Box                  | Vercel primitive    | Code surface                                                           | Lights on                                                                  |
 | -------------------- | ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | TELEGRAM             | external            | Bot API (inbound webhook + outbound `sendMessage`)                    | Every inbound; every channel-deterministic DM; every agent-drain message   |
-| ASH CHANNEL          | `defineChannel`     | `lib/telegram-channel/*` (entry: `processInboundTelegramUpdate`)       | Every inbound past verify+parse                                            |
-| ASH TOOLS            | `defineTool`        | `agent/tools/*` invoked deterministically by the channel                | `flow1`, `flow2`, `registration`, `pickup` stages                          |
-| ASH AGENT            | `defineAgent`       | `ash.turn` — `agent/agent.ts` instructions + tool loop                  | Fallthrough: Flow 1 photo + recipient resolution, Flow 3, language, cron   |
+| EVE CHANNEL          | `defineChannel`     | `lib/telegram-channel/*` (entry: `processInboundTelegramUpdate`)       | Every inbound past verify+parse                                            |
+| EVE TOOLS            | `defineTool`        | `agent/tools/*` invoked deterministically by the channel                | `flow1`, `flow2`, `registration`, `pickup` stages                          |
+| EVE AGENT            | `defineAgent`       | `eve.turn` — `agent/agent.ts` instructions + tool loop                  | Fallthrough: Flow 1 photo + recipient resolution, Flow 3, language, cron   |
 | VERCEL AI GATEWAY    | external (Vercel)   | `@ai-sdk/gateway` — model routing layer                                 | Either child badge fires (frame lights when gemini OR claude fires)        |
 | · gemini-2.5-flash   | model badge         | `classify_dm_intent`, `parse_label`, `parse_tracking_page` calls       | `classifier`, `vision` stages                                              |
-| · claude-opus-4.7    | model badge         | `ash.turn` chooses claude for the agent loop                            | `agent` stage                                                              |
-| ASH SCHEDULES        | `defineSchedule`    | `agent/schedules/*` (4h / 48h / 3d / 7d reception-request timers)       | `schedule` stage (wired in Slice 2 of #123, not emitted today)             |
+| · claude-opus-4.7    | model badge         | `eve.turn` chooses claude for the agent loop                            | `agent` stage                                                              |
+| EVE SCHEDULES        | `defineSchedule`    | `agent/schedules/*` (4h / 48h / 3d / 7d reception-request timers)       | `schedule` stage (wired in Slice 2 of #123, not emitted today)             |
 | UPSTASH REDIS        | Vercel Marketplace  | `lib/redis.ts`                                                          | `redis` stage (forward-looking; not emitted today)                          |
 
 Below the grid, a dim always-on substrate strip names the runtime
@@ -40,17 +40,17 @@ primary.
 
 | Stage          | Lights up                                                  | Phases used                                                                          |
 | -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `channel`      | ASH CHANNEL                                                | `start`                                                                              |
-| `registration` | ASH TOOLS                                                  | `start`, `end`                                                                       |
+| `channel`      | EVE CHANNEL                                                | `start`                                                                              |
+| `registration` | EVE TOOLS                                                  | `start`, `end`                                                                       |
 | `classifier`   | AI GATEWAY · gemini-2.5-flash badge + frame                | `start`, `end`, `error`                                                              |
 | `vision`       | AI GATEWAY · gemini-2.5-flash badge + frame                | `start`, `end`, `error`                                                              |
-| `flow1`        | ASH TOOLS                                                  | `register.start`, `register.end`, `register.error`, `silent`, `fallthrough`, `reject.holder-not-registered` |
-| `flow2`        | ASH TOOLS                                                  | `create.start`, `create.end`, `accept.start`, `accept.end`, `vlc`, `reject.self`, `reject.cross-street`, `reject.redis-hiccup` |
-| `agent`        | ASH AGENT (primary) + AI GATEWAY · claude-opus-4.7 + frame | `start` (the channel falls through to `sendToAsh`)                                   |
+| `flow1`        | EVE TOOLS                                                  | `register.start`, `register.end`, `register.error`, `silent`, `fallthrough`, `reject.holder-not-registered` |
+| `flow2`        | EVE TOOLS                                                  | `create.start`, `create.end`, `accept.start`, `accept.end`, `vlc`, `reject.self`, `reject.cross-street`, `reject.redis-hiccup` |
+| `agent`        | EVE AGENT (primary) + AI GATEWAY · claude-opus-4.7 + frame | `start` (the channel falls through to `sendToEve`)                                   |
 | `dm`           | TELEGRAM (channel→telegram return cable)                   | `start`, `end`, `error` (channel-side deterministic outbound DMs)                    |
-| `pickup`       | ASH TOOLS                                                  | forward-looking — not emitted today                                                  |
+| `pickup`       | EVE TOOLS                                                  | forward-looking — not emitted today                                                  |
 | `redis`        | UPSTASH REDIS                                              | forward-looking — not emitted today                                                  |
-| `schedule`     | ASH SCHEDULES                                              | wired in Slice 2 of #123                                                             |
+| `schedule`     | EVE SCHEDULES                                              | wired in Slice 2 of #123                                                             |
 
 Phases ending in `.start` ignite the box + run the cable; phases
 ending in `.end` lock the box in hold state; `error`, `vlc`, and any
@@ -61,11 +61,11 @@ ending in `.end` lock the box in hold state; `error`, `vlc`, and any
 The diagram exists to make two structural facts visible to a booth
 visitor:
 
-1. **On channel-deterministic paths, the ASH AGENT box does not
+1. **On channel-deterministic paths, the EVE AGENT box does not
    light up.** Registration, Flow 2 free-text, `/receive`, Flow 2
    photo, and volunteer-accept all return from
    `processInboundTelegramUpdate` before reaching
-   `deps.sendToAsh(...)`. The agent is a sidekick called for Flow 1
+   `deps.sendToEve(...)`. The agent is a sidekick called for Flow 1
    photo + recipient resolution, Flow 3, language, and cron — not
    for the common case.
 2. **The expensive AI model only fires when it has to.** The two AI
@@ -85,10 +85,10 @@ Post-deploy:
 
 - `vercel --prod` then open the root URL.
 - Send a real Flow 2 DM from a registered Telegram account; watch
-  ASH CHANNEL → ASH TOOLS → TELEGRAM light up while ASH AGENT and
+  EVE CHANNEL → EVE TOOLS → TELEGRAM light up while EVE AGENT and
   the claude-opus badge stay unlit.
-- Send a group photo (Flow 1); confirm ASH CHANNEL → AI GATEWAY
-  (gemini badge) → ASH AGENT (+ claude badge) lights up.
+- Send a group photo (Flow 1); confirm EVE CHANNEL → AI GATEWAY
+  (gemini badge) → EVE AGENT (+ claude badge) lights up.
 
 ## Local-dev iteration (#104)
 
@@ -119,7 +119,7 @@ What the script does:
 - Walks the canonical sequence `channel → registration → classifier
   → vision → flow2 (create + accept) → agent → redis → schedule →
   dm`, lighting every actor box on the v2.1 #124 layout (including
-  `ASH SCHEDULES` and `UPSTASH REDIS`) with a 600ms hop delay
+  `EVE SCHEDULES` and `UPSTASH REDIS`) with a 600ms hop delay
   matching the diagram's `MIN_HOP_MS`.
 
 Local dev (`NODE_ENV` unset or `development`) is permissive — no
@@ -130,7 +130,7 @@ token required.
 Sales-engineering demos hit production directly. The `4h / 48h / 3d
 / 7d` schedules fire too rarely to be observable in a ~10-minute
 pitch, so without a way to trigger synthetic events on prod the
-`ASH SCHEDULES` box never lights up during a demo. The same dev-emit
+`EVE SCHEDULES` box never lights up during a demo. The same dev-emit
 endpoint accepts authenticated production traffic when a demo token
 is configured.
 

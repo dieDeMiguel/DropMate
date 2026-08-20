@@ -26,7 +26,7 @@
  * happen in a separate tool (`mark_package_reminded`).
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { getResident, listAllPackages } from "../../lib/redis.js";

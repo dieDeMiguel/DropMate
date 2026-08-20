@@ -22,7 +22,7 @@
  * tool is harmless to call (read-only).
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import {

@@ -61,7 +61,7 @@ function computeSignature(
  *
  * The URL embeds `exp` (unix-seconds expiry) and `sig` (HMAC hex) as
  * query params; the file id is in the path segment so the route can
- * use Ash's `:id` matcher.
+ * use Eve's `:id` matcher.
  */
 export function buildFileProxyUrl(
   origin: string,

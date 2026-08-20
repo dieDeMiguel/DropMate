@@ -28,7 +28,7 @@ Four commits, 18 files, +2728 / −467, all green:
 | Commit | Issue | Scope |
 |---|---|---|
 | `438bbe3` | #66 | Foundations — one-shot DM → neutral group card, schema deltas, instructions rewrite |
-| `5030999` | #67 | Session-continuity port — `tg:<chatId>` unconditional continuation tokens |
+| `5030999` | #67 | Session-continuity port — stable `tg:<chatId>` channel addresses |
 | `16f7fca` | #68 | Volunteer accept loop — callback handler + `editGroupCard` primitive + `edit_group_card` tool + dual DMs |
 | `3e797e0` | #69 | Screenshot entry — `parse_tracking_page` vision tool routing for DM photos |
 
@@ -49,11 +49,11 @@ Each v1 failure is structurally prevented by v2's shape: no form → no group-le
 
 ## What the framework knowledge adds
 
-Three deltas the `use-ash` + `ash-agent` skills surfaced. None of these block v2's ship; they're observability polish that lands separately.
+Three deltas the `use-eve` + `eve-agent` skills surfaced. None of these block v2's ship; they're observability polish that lands separately.
 
 1. **`parse_label` should be agent-invoked, not channel-handler-invoked** (#79 open). v2's `parse_tracking_page` follows the canonical shape; `parse_label` doesn't yet.
 2. **Reception timeouts (4h/48h) are markdown schedules** (#76 open). Handler-pattern refactor.
-3. **Callback-driven runs lack `trigger` attribution** (#74 open). Volunteer-tap `ash.turn` shows "Unknown" in Agent Runs.
+3. **Callback-driven runs lack `trigger` attribution** (#74 open). Volunteer-tap `eve.turn` shows "Unknown" in Agent Runs.
 
 ## Plan
 
@@ -61,18 +61,18 @@ Three deltas the `use-ash` + `ash-agent` skills surfaced. None of these block v2
 
 Goal: confirm v2 doesn't carry a hidden anti-pattern from v1 into prod.
 
-- [ ] `lib/telegram-channel/process-update.ts` on v2 — channel handler does NOT call an LLM directly. All vision work is in `agent/tools/parse_tracking_page.ts` / `parse_label.ts`, invoked from inside `ash.turn`.
+- [ ] `lib/telegram-channel/process-update.ts` on v2 — channel handler does NOT call an LLM directly. All vision work is in `agent/tools/parse_tracking_page.ts` / `parse_label.ts`, invoked from inside `eve.turn`.
 - [ ] `agent/tools/create_reception_request.ts` — server-builds the card text. Model never writes the card body. Confirms the "model invents German John-Doe holder placeholder" failure class (#43) stays dead.
 - [ ] `agent/instructions.md` Flow 2 stanza — explicit "do NOT call `post_to_group` anywhere in Flow 2".
 - [ ] Test placement — every `.test.ts` lives in `tests/**` or `lib/**`, never in `agent/tools/`, `agent/hooks/`, `agent/channels/`, `agent/schedules/`, `agent/subagents/`.
-- [ ] Session continuity — `tg:<chatId>` is the unconditional continuation token (#67 port).
+- [ ] Session continuity — `tg:<chatId>` is the unconditional channel-local address (#67 port).
 - [ ] `agent/instrumentation.ts` — `registerOTel` in `setup`, present on main, brought along by the rebase.
 
 Phase A is read-only. If anything fails the audit, file a targeted bug ticket and ralph it before Phase B.
 
 ### Phase B — Rebase + ship to prod
 
-`feat/flow-2-v2` is behind `main` by PRs #80 (observability alignment), #83 (ash-agent skill install), #84 (registerOTel fix). Rebase consolidates everything into one production deploy.
+`feat/flow-2-v2` is behind `main` by PRs #80 (observability alignment), #83 (eve-agent skill install), #84 (registerOTel fix). Rebase consolidates everything into one production deploy.
 
 ```bash
 git checkout feat/flow-2-v2
@@ -96,7 +96,7 @@ For each trace: do the action, then check (1) the Telegram side did the right th
 - **Trace B — volunteer tap (registered).** A second registered resident on the same street taps `[Ich kann helfen]`. Expected: card edits to `✅ angenommen von <Name>` via `text_mention`, button stripped, volunteer DM'd with operational handoff, requester DM'd with the named volunteer.
 - **Trace C — volunteer tap (unregistered).** Non-resident taps. Expected: ephemeral toast `Bitte zuerst /register`, button stays on card.
 - **Trace D — screenshot entry.** Registered DM-er sends DHL tracking-page screenshot. Expected: vision extracts carrier + window, posts group card. Low-confidence → confirmation prompt first.
-- **Trace E — Vercel logs.** Confirm no `[ash:channel.send] deliver failed, starting new session` lines on any webhook (session-continuity fix).
+- **Trace E — Vercel logs.** Confirm no `[eve:channel.send] deliver failed, starting new session` lines on any webhook (session-continuity fix).
 
 Cross-cutting checks:
 
@@ -134,7 +134,7 @@ v2.1 needs three structural changes:
 2. **Hard-route Flow 2 in the channel layer.** Pre-classify inbound for absenceSignal; emit `[FLOW_2_ROUTE]` synthetic that the agent reads as "call create_reception_request, nothing else".
 3. **Bound session context** so the model doesn't hallucinate photos from prior turns.
 
-These are systemic changes to how DropMate uses Ash, not patches to v2. v2.1 should be planned as a fresh design exercise. See #85.
+These are systemic changes to how DropMate uses Eve, not patches to v2. v2.1 should be planned as a fresh design exercise. See #85.
 
 ### Phase E — Post-ship observability polish
 
@@ -142,7 +142,7 @@ Parked, deliberately not bundled into v2's ship:
 
 - **#79** — promote `parse_label` to an agent-invoked tool (matches `parse_tracking_page`'s shape now).
 - **#76** — refactor `reception_request_4h_timeout` + `reception_request_48h_timeout` to handler-based schedules.
-- **#74** — emit `trigger` attribute on the volunteer-tap callback `ash.turn`.
+- **#74** — emit `trigger` attribute on the volunteer-tap callback `eve.turn`.
 
 These don't change product behaviour. They populate the Trigger column and surface the callback-driven turn in Agent Runs. Pick them up once Vercel turns on `enable-agent-runs-observability` (#82).
 

@@ -19,7 +19,7 @@
  *   no model output channel on the happy path means no welcome wall,
  *   no field-name placeholders, no Abgehott typos.
  *
- *   No `getSession()` / Ash context dependency: every input is supplied
+ *   No `getSession()` / Eve context dependency: every input is supplied
  *   by the caller, so the same function is trivially testable and
  *   trivially callable from any context (channel handler, future cron
  *   schedule).

@@ -75,7 +75,7 @@ function makeDeps(overrides: Partial<RunActionsDeps> = {}): RunActionsDeps {
     editGroupCard: vi.fn().mockResolvedValue(undefined),
     answerCallback: vi.fn().mockResolvedValue(undefined),
     stripKeyboard: vi.fn().mockResolvedValue(undefined),
-    sendToAsh: vi.fn().mockResolvedValue({ sessionId: "sess_1" }),
+    sendToEve: vi.fn().mockResolvedValue({ sessionId: "sess_1" }),
     drainSession: vi.fn().mockResolvedValue(undefined),
     waitUntil: vi.fn(),
     setTriggerAttribute: vi.fn(),
@@ -213,12 +213,12 @@ describe("match — dm-registration", () => {
 // match — dm-text-vlc (Welcome-wall structural guarantee, Slice 5 / #136)
 //
 // The match arm for `dm-text-vlc` MUST emit a bounded `send-direct-message`
-// action with the 3-path VLC recovery text — NOT a `send-to-ash`
+// action with the 3-path VLC recovery text — NOT a `send-to-eve`
 // fallthrough. This is the structural impossibility the umbrella refactor
 // (#139) was created to deliver:
 //
 //   Pre-Slice-5: medium/low-conf classifier + registered resident →
-//     sendToAsh fallthrough → agent regresses to training prior →
+//     sendToEve fallthrough → agent regresses to training prior →
 //     emits a welcome wall of registration prompts.
 //   Post-Slice-5: same input → `dm-text-vlc` State → bounded VLC DM action.
 //
@@ -254,9 +254,9 @@ describe("match — dm-text-vlc (welcome-wall structural guarantee, #136)", () =
       chatId: 200,
       traceStage: "dm",
     });
-    // The action MUST NOT be a send-to-ash — that would re-introduce the
+    // The action MUST NOT be a send-to-eve — that would re-introduce the
     // welcome-wall regression class.
-    expect(actions[0]!.kind).not.toBe("send-to-ash");
+    expect(actions[0]!.kind).not.toBe("send-to-eve");
     const dmText = (actions[0] as Extract<typeof actions[0], { kind: "send-direct-message" }>).text;
     // 3-path VLC content — the same text dm-photo `kind:"unknown"` emits.
     expect(dmText).toContain("Etikett");
@@ -287,7 +287,7 @@ describe("match — dm-text-vlc (welcome-wall structural guarantee, #136)", () =
 // a literal `dm-text-vlc` state; this one drives a real classifier inbound
 // through `buildState` to pin the structural guarantee at the seam where
 // the regression originally lived: medium-conf classifier + registered
-// resident MUST produce a bounded action set (3-path VLC DM, NO sendToAsh).
+// resident MUST produce a bounded action set (3-path VLC DM, NO sendToEve).
 //
 // If a future refactor reintroduces an agent fallthrough on this path, this
 // test fails. It's the umbrella's load-bearing regression.
@@ -311,7 +311,7 @@ describe("buildState → match — welcome-wall regression (#138)", () => {
     };
   }
 
-  it("medium-conf classifier on a registered resident → bounded VLC DM, NEVER sendToAsh", async () => {
+  it("medium-conf classifier on a registered resident → bounded VLC DM, NEVER sendToEve", async () => {
     const registeredResident: Resident = { ...resident, language: "de" };
     const deps = makeBuildDeps({
       getRegisteredResident: vi.fn().mockResolvedValue(registeredResident),
@@ -326,12 +326,12 @@ describe("buildState → match — welcome-wall regression (#138)", () => {
     const { actions } = match(state);
 
     expect(state.kind).toBe("dm-text-vlc");
-    expect(actions.some((a) => a.kind === "send-to-ash")).toBe(false);
+    expect(actions.some((a) => a.kind === "send-to-eve")).toBe(false);
     expect(actions).toHaveLength(1);
     expect(actions[0]).toMatchObject({ kind: "send-direct-message", chatId: 200 });
   });
 
-  it("low-conf classifier on a registered resident → bounded VLC DM, NEVER sendToAsh", async () => {
+  it("low-conf classifier on a registered resident → bounded VLC DM, NEVER sendToEve", async () => {
     const registeredResident: Resident = { ...resident, language: "de" };
     const deps = makeBuildDeps({
       getRegisteredResident: vi.fn().mockResolvedValue(registeredResident),
@@ -346,7 +346,7 @@ describe("buildState → match — welcome-wall regression (#138)", () => {
     const { actions } = match(state);
 
     expect(state.kind).toBe("dm-text-vlc");
-    expect(actions.some((a) => a.kind === "send-to-ash")).toBe(false);
+    expect(actions.some((a) => a.kind === "send-to-eve")).toBe(false);
   });
 });
 
@@ -377,9 +377,9 @@ describe("match — dm-text-agent (legitimate fallthrough)", () => {
     });
     expect(actions[1]).toMatchObject({ kind: "emit-trace", stage: "agent", phase: "start" });
     expect(actions[2]).toMatchObject({
-      kind: "send-to-ash",
+      kind: "send-to-eve",
       message: "Hi, can you help me?",
-      continuationToken: "tg:200",
+      address: "tg:200",
     });
   });
 });
@@ -676,11 +676,11 @@ describe("runActions", () => {
     });
   });
 
-  describe("send-to-ash", () => {
-    it("calls sendToAsh and drains session via waitUntil", async () => {
+  describe("send-to-eve", () => {
+    it("calls sendToEve and drains session via waitUntil", async () => {
       const fakeSession = { sessionId: "sess_1" };
       const deps = makeDeps({
-        sendToAsh: vi.fn().mockResolvedValue(fakeSession),
+        sendToEve: vi.fn().mockResolvedValue(fakeSession),
         drainSession: vi.fn().mockResolvedValue(undefined),
         waitUntil: vi.fn(),
       });
@@ -689,13 +689,13 @@ describe("runActions", () => {
       const state = { chatId: 42, isGroup: false, fromUserId: 1, fromLanguageCode: null };
 
       await runActions(
-        [Action.sendToAsh("hello agent", auth, "tg:42", state)],
+        [Action.sendToEve("hello agent", auth, "tg:42", state)],
         deps,
       );
 
-      expect(deps.sendToAsh).toHaveBeenCalledWith("hello agent", {
+      expect(deps.sendToEve).toHaveBeenCalledWith("hello agent", {
         auth: null,
-        continuationToken: "tg:42",
+        address: "tg:42",
         state,
       });
       expect(deps.waitUntil).toHaveBeenCalledTimes(1);
@@ -869,7 +869,7 @@ describe("match — group-photo-nudge", () => {
 });
 
 describe("match — group-text-clarification", () => {
-  it("emits setTriggerAttribute + agent.start trace + sendToAsh with the synthetic", () => {
+  it("emits setTriggerAttribute + agent.start trace + sendToEve with the synthetic", () => {
     const state: State = {
       kind: "group-text-clarification",
       inbound: makeGroupInbound({ text: "Paket für jemand", fromUserId: 999 }),
@@ -887,17 +887,17 @@ describe("match — group-text-clarification", () => {
       phase: "start",
     });
     expect(actions[2]).toMatchObject({
-      kind: "send-to-ash",
+      kind: "send-to-eve",
       message: "[FLOW_1 CLARIFICATION reason=low-conf]",
-      continuationToken: "tg:-100",
+      address: "tg:-100",
     });
-    const sendToAsh = actions[2] as Extract<Action, { kind: "send-to-ash" }>;
-    expect(sendToAsh.auth).toMatchObject({
+    const sendToEve = actions[2] as Extract<Action, { kind: "send-to-eve" }>;
+    expect(sendToEve.auth).toMatchObject({
       principalId: "999",
       principalType: "user",
       authenticator: "telegram",
     });
-    expect(sendToAsh.state.isGroup).toBe(true);
+    expect(sendToEve.state.isGroup).toBe(true);
   });
 
   it("emits null auth when the inbound is anonymous (fromUserId === null)", () => {
@@ -907,8 +907,8 @@ describe("match — group-text-clarification", () => {
       synthetic: "[FLOW_1 CLARIFICATION]",
     };
     const { actions } = match(state);
-    const sendToAsh = actions[2] as Extract<Action, { kind: "send-to-ash" }>;
-    expect(sendToAsh.auth).toBeNull();
+    const sendToEve = actions[2] as Extract<Action, { kind: "send-to-eve" }>;
+    expect(sendToEve.auth).toBeNull();
   });
 });
 
@@ -1570,7 +1570,7 @@ describe("match: callback-accept family", () => {
 // ---------------------------------------------------------------------------
 
 describe("match: callback-agent", () => {
-  it("emits ack → strip → set-trigger → send-to-ash with auth derived from cb metadata", () => {
+  it("emits ack → strip → set-trigger → send-to-eve with auth derived from cb metadata", () => {
     const cb = makeCallback({
       data: "decline_reception_request:rr_1",
       fromLanguageCode: "es",
@@ -1583,7 +1583,7 @@ describe("match: callback-agent", () => {
       "answer-callback",
       "strip-keyboard",
       "set-trigger-attribute",
-      "send-to-ash",
+      "send-to-eve",
     ]);
 
     expect(actions[2]).toMatchObject({
@@ -1591,20 +1591,20 @@ describe("match: callback-agent", () => {
       trigger: "telegram.callback",
     });
 
-    const ash = actions[3];
-    expect(ash).toMatchObject({
-      kind: "send-to-ash",
+    const eve = actions[3];
+    expect(eve).toMatchObject({
+      kind: "send-to-eve",
       message: synthetic,
-      continuationToken: `tg:${cb.chatId}`,
+      address: `tg:${cb.chatId}`,
     });
-    if (ash?.kind === "send-to-ash") {
-      expect(ash.auth).toMatchObject({
+    if (eve?.kind === "send-to-eve") {
+      expect(eve.auth).toMatchObject({
         principalId: String(cb.fromUserId),
         principalType: "user",
         authenticator: "telegram",
         attributes: { languageCode: "es" },
       });
-      expect(ash.state).toMatchObject({
+      expect(eve.state).toMatchObject({
         chatId: cb.chatId,
         isGroup: cb.isGroup,
         fromUserId: cb.fromUserId,
@@ -1620,9 +1620,9 @@ describe("match: callback-agent", () => {
       inbound: cb,
       synthetic: "[button-tap] remind",
     });
-    const ash = actions[3];
-    if (ash?.kind === "send-to-ash") {
-      expect(ash.auth?.attributes).toEqual({});
+    const eve = actions[3];
+    if (eve?.kind === "send-to-eve") {
+      expect(eve.auth?.attributes).toEqual({});
     }
   });
 });

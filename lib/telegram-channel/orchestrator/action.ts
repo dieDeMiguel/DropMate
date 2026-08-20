@@ -84,10 +84,10 @@ export type Action =
       readonly messageId: number;
     }
   | {
-      readonly kind: "send-to-ash";
+      readonly kind: "send-to-eve";
       readonly message: string;
       readonly auth: TelegramSessionAuth | null;
-      readonly continuationToken: string;
+      readonly address: string;
       readonly state: TelegramChannelState;
     }
   | {
@@ -226,13 +226,13 @@ export namespace Action {
     return { kind: "strip-keyboard", chatId, messageId };
   }
 
-  export function sendToAsh(
+  export function sendToEve(
     message: string,
     auth: TelegramSessionAuth | null,
-    continuationToken: string,
+    address: string,
     state: TelegramChannelState,
   ): Action {
-    return { kind: "send-to-ash", message, auth, continuationToken, state };
+    return { kind: "send-to-eve", message, auth, address, state };
   }
 
   export function setTriggerAttribute(trigger: TelegramTriggerKind): Action {

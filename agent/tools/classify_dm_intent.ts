@@ -58,7 +58,7 @@
  *   second cost is much cheaper.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { generateObject } from "ai";
 import { z } from "zod";
 

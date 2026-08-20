@@ -13,7 +13,7 @@
  * principal id in.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { requireRegisteredTelegramCaller } from "../../lib/auth.js";
@@ -40,8 +40,8 @@ export default defineTool({
     "a registered resident — ask them to /register first if not. " +
     "Returns the updated Resident's `language` field.",
   inputSchema,
-  async execute({ language }) {
-    const caller = await requireRegisteredTelegramCaller("set_language");
+  async execute({ language }, ctx) {
+    const caller = await requireRegisteredTelegramCaller("set_language", ctx);
     const updated = await updateResidentLanguage(caller.platformId, language);
     // `updated` is non-null because the auth helper already proved the
     // Resident exists. The narrow refinement keeps TypeScript honest.

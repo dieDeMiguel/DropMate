@@ -1,7 +1,7 @@
 /**
- * Outbound Telegram side of the Phase 2 Ash channel.
+ * Outbound Telegram side of the Phase 2 Eve channel.
  *
- * Consumes an Ash session's event stream and posts assistant replies
+ * Consumes an Eve session's event stream and posts assistant replies
  * back to Telegram. Today this is the same pipeline the Phase 1 spike
  * (`agent/channels/telegram.ts`) used inline; lifting it here so:
  *
@@ -28,11 +28,11 @@
  * `lib/telegram-channel/send.ts`.
  *
  * @see lib/telegram-channel/send.ts — `sendTelegramMessage(token, …)`
- * @see node_modules/experimental-ash/dist/src/protocol/message.d.ts —
+ * @see node_modules/eve/dist/src/protocol/message.d.ts —
  *      `HandleMessageStreamEvent` union (the events we narrow on)
  */
 
-import type { Session } from "experimental-ash/channels";
+import type { Session } from "eve/channels";
 
 import { sendTelegramMessage } from "./send.js";
 

@@ -15,10 +15,10 @@
  * final stream to one chat; we fan out to many requesters, which only
  * works via tool calls.
  *
- * See PRD-ASH §7 + issue #40.
+ * See PRD-EVE §7 + issue #40.
  */
 
-import { defineSchedule } from "experimental-ash/schedules";
+import { defineSchedule } from "eve/schedules";
 
 export default defineSchedule({
   cron: "0 */6 * * *",

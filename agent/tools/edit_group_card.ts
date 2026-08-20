@@ -23,7 +23,7 @@
  * `text_mention` target — nobody to ping.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { editGroupCard } from "../../lib/telegram-channel/notify.js";

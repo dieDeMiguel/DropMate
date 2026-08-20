@@ -5,7 +5,7 @@ import type { Resident } from "../../lib/redis.js";
 const sessionMock = vi.hoisted(() => ({ value: null as unknown }));
 const residentStore = vi.hoisted(() => new Map<string, Resident>());
 
-vi.mock("experimental-ash/context", () => ({
+vi.mock("eve/context", () => ({
   getSession: () => sessionMock.value,
 }));
 
@@ -38,8 +38,8 @@ vi.mock("../../lib/redis.js", async () => {
 });
 
 async function loadHook() {
-  const mod = await import("../../agent/hooks/language_detection.js");
-  return { hook: mod.default };
+  const mod = await import("../../agent/instructions/language_detection.js");
+  return { instructions: mod.default };
 }
 
 function withTelegramSession(
@@ -88,24 +88,27 @@ function seedResident(
   return r;
 }
 
-interface HookResult {
-  modelContext?: ReadonlyArray<{ role: string; content: string }>;
+interface InstructionsResult {
+  content: string;
+  role?: "system" | "user";
 }
 
-async function runTurn(): Promise<HookResult | undefined> {
-  const { hook } = await loadHook();
-  const turn = hook.lifecycle?.turn;
-  if (!turn) throw new Error("hook has no lifecycle.turn");
+async function runTurn(): Promise<InstructionsResult | null> {
+  const { instructions } = await loadHook();
+  const turn = instructions.events?.["turn.started"];
+  if (!turn) throw new Error("instructions have no turn.started resolver");
   const result = await turn(
-    { session: { sessionId: "sess-test" }, turn: { sequence: 0, turnId: "t-0" } },
+    {},
     {
-      agent: { name: "dropmate" },
       channel: { kind: "telegram", continuationToken: "tg:1" },
-      session: { sessionId: "sess-test" },
-      ash: {} as never,
+      messages: [],
+      session: {
+        id: "sess-test",
+        auth: (sessionMock.value as { auth: unknown }).auth,
+      },
     },
   );
-  return result as HookResult | undefined;
+  return result as InstructionsResult | null;
 }
 
 describe("language_detection", () => {
@@ -118,8 +121,8 @@ describe("language_detection", () => {
     withTelegramSession("ghost", { languageCode: "en" });
     const result = await runTurn();
     expect(residentStore.size).toBe(0);
-    expect(result?.modelContext?.[0].role).toBe("system");
-    expect(result?.modelContext?.[0].content).toContain('"en"');
+    expect(result?.role ?? "system").toBe("system");
+    expect(result?.content).toContain('"en"');
   });
 
   it("backfills Resident.language when the field is unset and Telegram has a code", async () => {
@@ -128,7 +131,7 @@ describe("language_detection", () => {
 
     const result = await runTurn();
     expect(residentStore.get("caller-1")?.language).toBe("tr");
-    expect(result?.modelContext?.[0].content).toContain('"tr"');
+    expect(result?.content).toContain('"tr"');
   });
 
   it("Resident.language is authoritative — Telegram attribute does NOT override it", async () => {
@@ -139,8 +142,8 @@ describe("language_detection", () => {
 
     const result = await runTurn();
     expect(residentStore.get("caller-1")?.language).toBe("en");
-    expect(result?.modelContext?.[0].content).toContain('"en"');
-    expect(result?.modelContext?.[0].content).not.toContain('"de"');
+    expect(result?.content).toContain('"en"');
+    expect(result?.content).not.toContain('"de"');
   });
 
   it("uses Resident.language when Telegram omits language_code entirely", async () => {
@@ -148,7 +151,7 @@ describe("language_detection", () => {
     withTelegramSession("caller-1", {});
 
     const result = await runTurn();
-    expect(result?.modelContext?.[0].content).toContain('"tr"');
+    expect(result?.content).toContain('"tr"');
   });
 
   it("normalises Telegram BCP-47 codes before persisting (de-AT → de)", async () => {
@@ -166,7 +169,7 @@ describe("language_detection", () => {
       auth: { current: null, initiator: null },
     };
     const result = await runTurn();
-    expect(result).toBeUndefined();
+    expect(result).toBeNull();
   });
 
   it("returns undefined when neither Resident.language nor Telegram language_code is available", async () => {
@@ -174,6 +177,6 @@ describe("language_detection", () => {
     withTelegramSession("caller-1", {});
 
     const result = await runTurn();
-    expect(result).toBeUndefined();
+    expect(result).toBeNull();
   });
 });

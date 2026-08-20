@@ -21,6 +21,6 @@
     "lib/**/*.ts",
     "lib/**/*.tsx",
     "evals/**/*.ts",
-    ".ash/**/*.d.ts"
+    ".eve/**/*.d.ts"
   ]
 }

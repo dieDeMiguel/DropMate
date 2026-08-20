@@ -230,15 +230,15 @@
     <!--
       v2.1 #124 box layout — Vercel-primitives GTM redesign.
 
-      Story: an Ash agent on Vercel deployed primitives. The boxes
+      Story: an Eve agent on Vercel deployed primitives. The boxes
       name the primitives, not the application's internal roles:
 
         TELEGRAM            (external)
                  ↓
-        ASH CHANNEL         (telegram.ts)
+        EVE CHANNEL         (telegram.ts)
                  ↓
         ┌──────────┬──────────┬──────────────────┬──────────────┐
-        ASH TOOLS  ASH AGENT  VERCEL AI GATEWAY  ASH SCHEDULES
+        EVE TOOLS  EVE AGENT  VERCEL AI GATEWAY  EVE SCHEDULES
         defineTool defineAgent · gemini-2.5-flash defineSchedule
                               · claude-opus-4.7
         └──────────┴──────────┴──────────────────┴──────────────┘
@@ -261,27 +261,27 @@
 
         Box rectangles (for endpoint reference):
           TELEGRAM:     x=380, y=30,  w=240, h=50   (bottom edge y=80,  center x=500)
-          ASH CHANNEL:  x=380, y=130, w=240, h=80   (top y=130, bottom y=210, center x=500)
-          ASH TOOLS:    x=40,  y=300, w=200, h=140  (top y=300, bottom y=440, center x=140)
-          ASH AGENT:    x=260, y=300, w=200, h=140  (top y=300, bottom y=440, center x=360)
+          EVE CHANNEL:  x=380, y=130, w=240, h=80   (top y=130, bottom y=210, center x=500)
+          EVE TOOLS:    x=40,  y=300, w=200, h=140  (top y=300, bottom y=440, center x=140)
+          EVE AGENT:    x=260, y=300, w=200, h=140  (top y=300, bottom y=440, center x=360)
           AI GATEWAY:   x=480, y=300, w=240, h=160  (top y=300, bottom y=460, center x=600)
-          ASH SCHEDULES:x=740, y=300, w=220, h=140  (top y=300, bottom y=440, center x=850)
+          EVE SCHEDULES:x=740, y=300, w=220, h=140  (top y=300, bottom y=440, center x=850)
           UPSTASH REDIS:x=380, y=510, w=240, h=60   (top y=510, center x=500, y=540)
 
         Every endpoint lands ON a box border (no interior penetration).
         Combined with stroke-linecap: butt, no visible cap pokes inside.
       -->
 
-      <!-- TELEGRAM ↔ ASH CHANNEL (inbound origin) -->
+      <!-- TELEGRAM ↔ EVE CHANNEL (inbound origin) -->
       <path class="cable" id="cable-telegram-channel" d="M500 80 L500 130" />
 
-      <!-- ASH CHANNEL → branches (exits from channel bottom edge y=210) -->
+      <!-- EVE CHANNEL → branches (exits from channel bottom edge y=210) -->
       <path class="cable" id="cable-channel-tools"      d="M440 210 L440 270 L140 270 L140 300" />
       <path class="cable" id="cable-channel-agent"      d="M480 210 L480 280 L360 280 L360 300" />
       <path class="cable" id="cable-channel-gateway"    d="M520 210 L520 280 L600 280 L600 300" />
       <path class="cable" id="cable-channel-schedules"  d="M560 210 L560 270 L850 270 L850 300" />
 
-      <!-- ASH CHANNEL → TELEGRAM (return path: channel-deterministic DMs) -->
+      <!-- EVE CHANNEL → TELEGRAM (return path: channel-deterministic DMs) -->
       <path class="cable" id="cable-channel-telegram"   d="M380 170 L80 170 L80 55 L380 55" />
 
       <!-- middle row → UPSTASH REDIS (state writes) -->
@@ -293,19 +293,19 @@
       <rect class="box edge heartbeat" id="box-telegram" x="380" y="30" width="240" height="50" rx="6" />
       <text class="label" id="label-telegram" x="500" y="62">Telegram</text>
 
-      <!-- ASH CHANNEL (orchestrator) -->
+      <!-- EVE CHANNEL (orchestrator) -->
       <rect class="box heartbeat" id="box-channel" x="380" y="130" width="240" height="80" rx="6" />
-      <text class="label" id="label-channel" x="500" y="167">Ash Channel</text>
+      <text class="label" id="label-channel" x="500" y="167">Eve Channel</text>
       <text class="sub" id="sub-channel" x="500" y="190">telegram.ts</text>
 
-      <!-- ASH TOOLS -->
+      <!-- EVE TOOLS -->
       <rect class="box heartbeat" id="box-tools" x="40" y="300" width="200" height="140" rx="6" />
-      <text class="label" id="label-tools" x="140" y="345">Ash Tools</text>
+      <text class="label" id="label-tools" x="140" y="345">Eve Tools</text>
       <text class="sub" id="sub-tools" x="140" y="370">defineTool</text>
 
-      <!-- ASH AGENT -->
+      <!-- EVE AGENT -->
       <rect class="box heartbeat" id="box-agent" x="260" y="300" width="200" height="140" rx="6" />
-      <text class="label" id="label-agent" x="360" y="345">Ash Agent</text>
+      <text class="label" id="label-agent" x="360" y="345">Eve Agent</text>
       <text class="sub" id="sub-agent" x="360" y="370">defineAgent</text>
 
       <!-- VERCEL AI GATEWAY (frame + two model badges) -->
@@ -318,9 +318,9 @@
       <rect class="badge" id="box-ai-gateway-claude" x="500" y="410" width="200" height="32" rx="4" />
       <text class="badge-label" id="label-ai-gateway-claude" x="600" y="431">claude-opus-4.7</text>
 
-      <!-- ASH SCHEDULES -->
+      <!-- EVE SCHEDULES -->
       <rect class="box heartbeat" id="box-schedules" x="740" y="300" width="220" height="140" rx="6" />
-      <text class="label" id="label-schedules" x="850" y="345">Ash Schedules</text>
+      <text class="label" id="label-schedules" x="850" y="345">Eve Schedules</text>
       <text class="sub" id="sub-schedules" x="850" y="370">defineSchedule</text>
 
       <!-- UPSTASH REDIS (Vercel Marketplace, bottom edge) -->

@@ -28,7 +28,7 @@
  * it's unset rather than silently sending with `undefined`.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { dmResident } from "../../lib/telegram-channel/notify.js";

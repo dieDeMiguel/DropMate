@@ -2,12 +2,12 @@
  * Phase 2 Telegram channel — full surface.
  *
  * Issue #19 promotes the spike webhook (`agent/channels/telegram.ts`)
- * to a first-class Ash channel. This barrel exposes every primitive
+ * to a first-class Eve channel. This barrel exposes every primitive
  * the channel needs:
  *
  *   - `verify.ts`         — webhook signature check (shared with the spike)
  *   - `inbound.ts`        — raw-update → canonical message + callback narrowing
- *   - `outbound.ts`       — Ash session event stream → Telegram replies
+ *   - `outbound.ts`       — Eve session event stream → Telegram replies
  *   - `send.ts`           — `sendMessage` Bot API primitive (token explicit)
  *   - `keyboards.ts`      — inline-keyboard primitives (#24): answerCallbackQuery,
  *                           editMessageReplyMarkup

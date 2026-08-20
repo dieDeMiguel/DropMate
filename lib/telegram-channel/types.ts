@@ -1,5 +1,5 @@
 /**
- * Shared ash-channel session types for the Telegram channel.
+ * Shared eve-channel session types for the Telegram channel.
  *
  * Both `process-update.ts` (the legacy dispatcher) and the
  * `orchestrator/*` modules (the state-machine engine, ADR 0001) need
@@ -10,8 +10,8 @@
  */
 
 /**
- * Subset of an Ash `SessionAuthContext` we hand `send(...)`. Kept
- * loose (Record-typed) so this module doesn't pull in Ash's full
+ * Subset of an Eve `SessionAuthContext` we hand `send(...)`. Kept
+ * loose (Record-typed) so this module doesn't pull in Eve's full
  * `SessionAuthContext` type — the spike's `defineChannel` call site
  * already enforces the contract at the route boundary.
  */

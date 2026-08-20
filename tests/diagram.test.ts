@@ -249,9 +249,9 @@ describe("STAGE_PLAN", () => {
     ]);
   });
 
-  it("routes agent at ASH AGENT + claude badge + AI Gateway frame", () => {
+  it("routes agent at EVE AGENT + claude badge + AI Gateway frame", () => {
     // Per #124: claude-opus-4.7 lights on agent stage independently
-    // of the gemini badge. ASH AGENT is the primary target.
+    // of the gemini badge. EVE AGENT is the primary target.
     expect(planBoxes(STAGE_PLAN.agent)).toEqual([
       "agent",
       "ai-gateway-claude",
@@ -259,16 +259,16 @@ describe("STAGE_PLAN", () => {
     ]);
   });
 
-  it("routes flow1/flow2/registration/pickup at ASH TOOLS", () => {
+  it("routes flow1/flow2/registration/pickup at EVE TOOLS", () => {
     // Per #124: all channel-deterministic tool calls land on the
-    // ASH TOOLS box.
+    // EVE TOOLS box.
     expect(planBoxes(STAGE_PLAN.flow1)).toEqual(["tools"]);
     expect(planBoxes(STAGE_PLAN.flow2)).toEqual(["tools"]);
     expect(planBoxes(STAGE_PLAN.registration)).toEqual(["tools"]);
     expect(planBoxes(STAGE_PLAN.pickup)).toEqual(["tools"]);
   });
 
-  it("routes schedule at ASH SCHEDULES (forward-looking for Slice 2)", () => {
+  it("routes schedule at EVE SCHEDULES (forward-looking for Slice 2)", () => {
     expect(planBoxes(STAGE_PLAN.schedule)).toEqual(["schedules"]);
   });
 });
@@ -321,7 +321,7 @@ describe("createEngine — synthetic trace stream", () => {
     vi.useRealTimers();
   });
 
-  it("lights ASH CHANNEL on channel.start, then ignites AI GATEWAY on classifier.start", async () => {
+  it("lights EVE CHANNEL on channel.start, then ignites AI GATEWAY on classifier.start", async () => {
     const doc = makeDiagramDoc();
     const engine = createEngine(doc);
 
@@ -357,7 +357,7 @@ describe("createEngine — synthetic trace stream", () => {
     expect(claudeBadge.classList.contains("ignite")).toBe(false);
   });
 
-  it("agent.start lights ASH AGENT + claude badge + AI Gateway frame, leaves gemini dark", async () => {
+  it("agent.start lights EVE AGENT + claude badge + AI Gateway frame, leaves gemini dark", async () => {
     // The other half of the independent-badge contract: claude
     // ignites on agent, gemini stays dark. The outer frame lights
     // whenever either badge fires.
@@ -384,7 +384,7 @@ describe("createEngine — synthetic trace stream", () => {
     expect(geminiBadge.classList.contains("ignite")).toBe(false);
   });
 
-  it("flashes the ASH TOOLS box on a flow2 reject.self event (the #98 / #101 path)", async () => {
+  it("flashes the EVE TOOLS box on a flow2 reject.self event (the #98 / #101 path)", async () => {
     const doc = makeDiagramDoc();
     const engine = createEngine(doc);
 
@@ -404,7 +404,7 @@ describe("createEngine — synthetic trace stream", () => {
     });
     await vi.advanceTimersByTimeAsync(500);
 
-    // Per #124: flow2 now maps to the consolidated ASH TOOLS box.
+    // Per #124: flow2 now maps to the consolidated EVE TOOLS box.
     const toolsBox = doc.getElementById("box-tools")!;
     expect(toolsBox.classList.contains("flash-error")).toBe(true);
   });
@@ -490,9 +490,9 @@ describe("createEngine — synthetic trace stream", () => {
     expect(agentBox.classList.contains("ignite") || agentBox.classList.contains("hold")).toBe(true);
   });
 
-  it("registration.start lights ASH TOOLS (not a dedicated registration box anymore)", async () => {
+  it("registration.start lights EVE TOOLS (not a dedicated registration box anymore)", async () => {
     // Pre-#124, registration had its own box. Post-#124 it folds
-    // into ASH TOOLS along with flow1/flow2/pickup. Pin so the
+    // into EVE TOOLS along with flow1/flow2/pickup. Pin so the
     // collapse doesn't silently regress.
     const doc = makeDiagramDoc();
     const engine = createEngine(doc);
@@ -510,9 +510,9 @@ describe("createEngine — synthetic trace stream", () => {
     expect(toolsBox.classList.contains("ignite")).toBe(true);
   });
 
-  it("schedule.fire.start lights ASH SCHEDULES (the seed script's #125 path)", async () => {
+  it("schedule.fire.start lights EVE SCHEDULES (the seed script's #125 path)", async () => {
     // scripts/seed-diagram.sh emits `schedule fire.start` so the
-    // ASH SCHEDULES box ignites during booth demos. Pre-fix the seed
+    // EVE SCHEDULES box ignites during booth demos. Pre-fix the seed
     // used a bare `fire` phase that fell through every engine branch
     // → box stayed dark, defeating Slice 2's whole purpose. Pin the
     // compound shape that DOES ignite.

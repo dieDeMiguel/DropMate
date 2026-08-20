@@ -1,10 +1,10 @@
-# DropMate — PRD v0.3 (Ash)
+# DropMate — PRD v0.3 (Eve)
 
 ## Context
 
 Package delivery in Germany relies on a cultural norm: when you're not home, the courier leaves your package with a neighbor. This works because of trust — but the coordination is broken. Neighbors use WhatsApp and Telegram groups to announce received packages, ask who has their delivery, and coordinate pickup times. These messages get buried under event flyers, social chat, and noise. Packages sit for days. Recipients miss notifications. Nobody confirms pickup.
 
-DropMate is a Telegram-based AI agent that lives inside existing neighbor groups and automates the coordination layer — without changing the social dynamics that make the system work. Built on Ash (Vercel's agent framework) with a custom Telegram channel powered by Chat SDK's adapter, the same agent logic can later extend to WhatsApp by adding another channel.
+DropMate is a Telegram-based AI agent that lives inside existing neighbor groups and automates the coordination layer — without changing the social dynamics that make the system work. Built on Eve (Vercel's agent framework) with a custom Telegram channel powered by Chat SDK's adapter, the same agent logic can later extend to WhatsApp by adding another channel.
 
 ---
 
@@ -59,7 +59,7 @@ Built as a product from day one — any Hausverwaltung, neighbor group, or WG ca
 3. **Additive, not disruptive** — The bot joins the existing group. Neighbors keep chatting normally. The bot only responds to package-related messages.
 4. **Multilingual bridge** — The bot understands any language and responds to each neighbor in their preferred language. A Turkish neighbor and a German neighbor coordinate seamlessly through DropMate.
 5. **Learn by observing** — The bot builds its directory from real messages, not just registration forms.
-6. **Channel-portable** — Built on Ash so the same agent logic works behind a Telegram channel today and a WhatsApp channel tomorrow without rewriting tools, skills, or instructions.
+6. **Channel-portable** — Built on Eve so the same agent logic works behind a Telegram channel today and a WhatsApp channel tomorrow without rewriting tools, skills, or instructions.
 
 ## 5. Core Flows
 
@@ -174,7 +174,7 @@ Bot → DM Marlene: "I've learned: Marlene Hartmann, Methfesselstraße 88.
 ```
 
 ### Language preference
-Detected from the first DM the user sends (Ash hook on `lifecycle: turn`). Can be changed anytime:
+Detected from the first DM the user sends (Eve hook on `lifecycle: turn`). Can be changed anytime:
 ```
 User → DM bot: "/language english"
 ```
@@ -185,13 +185,13 @@ User → DM bot: "/language english"
 
 | Component | Technology | Role |
 |---|---|---|
-| Agent framework | Ash (`experimental-ash`) | Agent definition, tools, skills, hooks, schedules, sessions, streaming, deployment |
+| Agent framework | Eve (`eve`) | Agent definition, tools, skills, hooks, schedules, sessions, streaming, deployment |
 | Chat transport | `@chat-adapter/telegram` (Chat SDK) | Telegram Bot API integration: webhook + polling, mentions, DMs, groups, label photos, inline keyboards |
-| Ash ↔ Chat SDK glue | Custom `lib/telegram-channel/` | Implements Ash's `ChannelAdapter` interface around a `Chat` instance — until `experimental-ash/channels/telegram` ships first-party |
+| Telegram channel | Custom `lib/telegram-channel/` | Uses Eve's `defineChannel` API and keeps DropMate's deterministic state machine around Telegram webhooks |
 | AI models | Vercel AI Gateway (via AI SDK) | Unified access to vision + text models, cost optimization, fallbacks, observability |
 | Persistence | Upstash Redis (EU region) | Resident directory, package registry, language prefs, reception requests, learned-data confirmations |
-| Time-based triggers | Ash `defineSchedule` (cron) | 48h reminders, 7d escalation, passive-learning confirmations — polls Redis, no long-sleeping workflows needed |
-| Hosting | Vercel | `ash build` compiles via Nitro, deploys as Vercel Functions; webhook endpoint at `/api/telegram` |
+| Time-based triggers | Eve `defineSchedule` (cron) | 48h reminders, 7d escalation, passive-learning confirmations — polls Redis, no long-sleeping workflows needed |
+| Hosting | Vercel | `eve build` compiles via Nitro, deploys as Vercel Functions; webhook endpoint at `/api/telegram` |
 
 ### Platform: Telegram first, WhatsApp later
 
@@ -209,7 +209,7 @@ User → DM bot: "/language english"
 
 ### AI Gateway model routing
 
-Each task routes to the optimal model for cost/quality. Ash's `defineAgent` uses AI SDK model strings — Gateway routing is transparent.
+Each task routes to the optimal model for cost/quality. Eve's `defineAgent` uses AI SDK model strings — Gateway routing is transparent.
 
 | Task | Model | Cost | Trigger frequency |
 |---|---|---|---|
@@ -225,7 +225,7 @@ Each task routes to the optimal model for cost/quality. Ash's `defineAgent` uses
 - Observability dashboard — monitor cost per street/building, track model performance
 - BYOK support — building admins can bring their own API keys if they prefer
 
-### Package lifecycle (Redis + Ash schedules)
+### Package lifecycle (Redis + Eve schedules)
 
 No long-running workflow primitive needed. State lives in Redis; time-based progression is driven by cron-style schedules that poll and act.
 
@@ -299,7 +299,7 @@ This is closer to how package state actually behaves (recipient confirms at any 
 }
 ```
 
-**Ash session state** (per-conversation, auto-snapshotted by Ash at step boundaries)
+**Eve session state** (per-conversation, auto-snapshotted by Eve at step boundaries)
 ```
 {
   chatId: number          // Telegram chat id
@@ -309,7 +309,7 @@ This is closer to how package state actually behaves (recipient confirms at any 
 }
 ```
 
-Continuation token format: `tg:<chatId>` — returned by the channel's `getContinuationToken()`.
+Channel-local address format: `tg:<chatId>` — passed to `from(address)` so each Telegram chat resumes the same durable session.
 
 ### Agent project layout
 
@@ -321,7 +321,7 @@ DropMate/
 │   ├── instrumentation.ts                # OTel + Braintrust
 │   ├── channels/
 │   │   ├── telegram.ts                   # one-line export from lib/telegram-channel
-│   │   └── ash.ts                        # built-in API channel for curl + automated tests
+│   │   └── eve.ts                        # built-in API channel for curl + automated tests
 │   ├── tools/
 │   │   ├── classify_message.ts
 │   │   ├── parse_label.ts                # vision
@@ -338,8 +338,9 @@ DropMate/
 │   │   ├── expecting_package/SKILL.md    # Flow 2 procedure
 │   │   ├── package_search/SKILL.md       # Flow 3 procedure
 │   │   └── status_dashboard/SKILL.md     # Flow 4 procedure
+│   ├── instructions/
+│   │   └── language_detection.ts         # turn.started — injects the caller's preferred language
 │   ├── hooks/
-│   │   ├── language_detection.ts         # lifecycle: turn — sets ctx.language from first message
 │   │   └── audit_log.ts                  # events: step.completed — anonymized metrics
 │   └── schedules/
 │       ├── reminder_48h.ts
@@ -347,13 +348,13 @@ DropMate/
 │       └── confirm_learned_data.ts
 ├── lib/
 │   ├── redis.ts                          # typed Upstash wrappers
-│   └── telegram-channel/                 # the custom Ash channel
+│   └── telegram-channel/                 # the custom Eve channel
 │       ├── index.ts                      # exports telegramChannel({ token, secret })
 │       ├── chat-instance.ts              # builds Chat({ adapters: { telegram } })
-│       ├── inbound.ts                    # Chat events → Ash DeliverPayload
-│       ├── outbound.ts                   # Ash stream events → thread.post / button cards
+│       ├── inbound.ts                    # Chat events → Eve DeliverPayload
+│       ├── outbound.ts                   # Eve stream events → thread.post / button cards
 │       └── verify.ts                     # Telegram secret-token header check
-├── package.json                          # experimental-ash, chat, @chat-adapter/telegram, @upstash/redis, ai, @ai-sdk/google, @ai-sdk/anthropic, zod
+├── package.json                          # eve, chat, @chat-adapter/telegram, @upstash/redis, ai, @ai-sdk/google, @ai-sdk/anthropic, zod
 └── tsconfig.json                         # "jsxImportSource": "chat" for card components
 ```
 
@@ -361,13 +362,13 @@ DropMate/
 
 | Capability | How DropMate uses it |
 |---|---|
-| Group messages | Ash channel ingests via Chat SDK `onSubscribedMessage` + `onNewMessage(regex)` — agent classifies, responds to package-related ones only |
+| Group messages | Eve channel ingests via Chat SDK `onSubscribedMessage` + `onNewMessage(regex)` — agent classifies, responds to package-related ones only |
 | Private DMs | Notifications, registration, status queries, "I won't be home" flow — via `onDirectMessage` |
-| Photos + media | Label photos resolved via Ash `fetchFile`, passed to `parse_label` vision tool |
+| Photos + media | Label photos resolved via Eve `fetchFile`, passed to `parse_label` vision tool |
 | Inline keyboards | Quick actions via Chat SDK JSX `<Button>` / `<Actions>` cards: "Mark as picked up", "Remind me later", "Yes, I can receive" |
 | Bot commands | `/register`, `/status`, `/language`, `/delete`, `/help` — via Chat SDK `onSlashCommand` |
 | No rate limits for bots | Send notifications freely, no template approvals needed |
-| Webhook mode | `@chat-adapter/telegram` in `mode: "webhook"`; Ash channel exposes the route |
+| Webhook mode | `@chat-adapter/telegram` in `mode: "webhook"`; Eve channel exposes the route |
 
 ## 9. Privacy & GDPR
 
@@ -375,7 +376,7 @@ DropMate/
 - **Availability patterns**: Learned patterns (e.g. "usually home mornings") stored as abstract heuristics, not precise schedules. Never shared publicly.
 - **"I'm not home" messages**: Never posted to group. Only the volunteer who agrees to help learns the neighbor is away — and only that they expect a package, not where they are.
 - **Right to deletion**: Any resident can DM the bot `/delete` to remove all their data. Implemented as a tool that wipes Redis keys by `platformId`.
-- **No long-term message storage**: Group messages are processed for classification and discarded. Ash session state is short-lived and bounded; only structured package data is persisted.
+- **No long-term message storage**: Group messages are processed for classification and discarded. Eve session state is short-lived and bounded; only structured package data is persisted.
 - **Consent**: Registering with the bot (sending first DM) constitutes opt-in. Passive learning requires confirmation via `schedules/confirm_learned_data.ts` before data is marked `confirmed: true`.
 - **Data location**: All data stored in EU region (Upstash EU, Vercel EU).
 
@@ -395,7 +396,7 @@ DropMate/
 
 ### V1 — Ship (Telegram)
 
-- [ ] Custom Ash Telegram channel (wraps `@chat-adapter/telegram` via Chat SDK `Chat` class)
+- [ ] Custom Eve Telegram channel (wraps `@chat-adapter/telegram` via Chat SDK `Chat` class)
 - [ ] Bot joins group + handles DMs (`onNewMention`, `onDirectMessage`, `onSubscribedMessage`)
 - [ ] Flow 1: Package received (text + label photo parsing via AI Gateway vision)
 - [ ] Flow 2: "I won't be home" with volunteer matching
@@ -425,7 +426,7 @@ DropMate/
 - [ ] Packstation fallback suggestions when no neighbor is available
 - [ ] Both Telegram + WhatsApp channels running simultaneously
 - [ ] Integration with building intercom systems
-- [ ] First-party `experimental-ash/channels/telegram` — delete `lib/telegram-channel/`, import upstream
+- [ ] Evaluate Eve's first-party `eve/channels/telegram` against DropMate's deterministic state-machine requirements
 
 ## 12. Build Methodology (Option A — De-risked)
 
@@ -433,14 +434,13 @@ The implementing agent should follow three phases. Each phase is independently s
 
 ### Skills to consult
 
-Skills live **in the repo** at `.claude/skills/<name>/SKILL.md` (symlinks to `.agents/skills/<name>/` which is the canonical source). Claude Code auto-discovers them from the working directory, so the bind-mounted sandbox sees the same skills as the host with no extra setup. The agent should read both before writing code:
+Skills live **in the repo** under `.agents/skills/`. The agent should also read the installed Eve docs before writing framework code:
 
-- **`use-ash`** (`.claude/skills/use-ash/SKILL.md`) — Ash project layout, `defineAgent` / `defineTool` / `defineSchedule` / `defineHook`, channel adapter interface, CLI, sessions, streaming. Authoritative docs: <https://ash.labs.vercel.dev/docs/getting-started>.
 - **`chat-sdk`** (`.claude/skills/chat-sdk/SKILL.md`) — Chat SDK `Chat` class, adapters, event handlers (`onNewMention`, `onDirectMessage`, `onSubscribedMessage`, `onSlashCommand`, `onAction`), JSX cards, modals, streaming, file handling. Sourced from `vercel/chat`'s `skills/chat/SKILL.md` (tracked in `skills-lock.json`) — includes pointers to `node_modules/chat/docs/*.mdx` for every API surface.
 
 For the custom channel specifically, read in order:
-1. `node_modules/experimental-ash/dist/src/channel/adapter.d.ts` — the `ChannelAdapter` interface DropMate's channel must implement.
-2. `node_modules/experimental-ash/dist/src/public/channels/twilio/*` — closest existing reference (third-party messaging API, webhook-driven, signature verify, minimal interactions).
+1. `node_modules/eve/docs/channels/custom.mdx` — current `defineChannel`, `from(address)`, and fixed-session APIs.
+2. `node_modules/eve/dist/src/public/definitions/channel.d.ts` — exact current channel types.
 3. `node_modules/chat/docs/getting-started.mdx`, `usage.mdx`, `handling-events.mdx`, `posting-messages.mdx`, `cards.mdx`, `direct-messages.mdx`, `files.mdx`.
 4. `node_modules/@chat-adapter/telegram/dist/index.d.ts` — exact factory signature and config options.
 
@@ -453,52 +453,52 @@ For the custom channel specifically, read in order:
 | Telegram bot token | `@chat-adapter/telegram` auth | Talk to `@BotFather` on Telegram → `/newbot` → copy token to `TELEGRAM_BOT_TOKEN` |
 | Telegram webhook secret | Validate inbound webhooks (`X-Telegram-Bot-Api-Secret-Token`) | Generate a random 32-byte string → `TELEGRAM_WEBHOOK_SECRET_TOKEN` |
 | Upstash Redis (EU region) | Resident directory, package registry, session ↔ chatId map | Upstash console → create database in EU → copy `KV_REST_API_URL` + `KV_REST_API_TOKEN` |
-| Vercel project | Deploy target for `ash build`, env-var sync, and AI Gateway auth | `vercel link` in repo root → choose/create project → `vercel env pull .env.local` (pulls `VERCEL_OIDC_TOKEN` + any Marketplace-provisioned vars like `KV_REST_API_*`) |
+| Vercel project | Deploy target for `eve build`, env-var sync, and AI Gateway auth | `vercel link` in repo root → choose/create project → `vercel env pull .env.local` (pulls `VERCEL_OIDC_TOKEN` + any Marketplace-provisioned vars like `KV_REST_API_*`) |
 | AI Gateway auth | LLM calls via AI SDK | **Default for V1**: the `VERCEL_OIDC_TOKEN` from `vercel env pull` is auto-detected by `@ai-sdk/gateway` — no extra step. **Alternative**: if running outside Vercel infrastructure or you want a long-lived token (OIDC expires ~12h), create an API key via Vercel dashboard → AI tab → Create Gateway → set `AI_GATEWAY_API_KEY` in `.env.local`. AI SDK prefers `AI_GATEWAY_API_KEY` when present, falls back to OIDC otherwise. |
-| Node `24.x` + `pnpm` | Ash runtime requirement | `nvm install 24 && corepack enable` |
+| Node `24.x` + `pnpm` | Eve runtime requirement | `nvm install 24 && corepack enable` |
 
-**Where the scaffold lands**: directly inside this repo (`/Users/diegodemiguel/Development/Work/DropMate/`). The repo currently contains `PRD-ASH.md`, `docs/archive/PRD-v0.2.md`, and `.claude/`. The `pnpm create experimental-ash-agent` wizard generates files at the current working directory and won't touch the existing markdown or `.claude/` skills.
+**Where the scaffold lands**: directly inside this repo. For an existing project, Eve's supported setup command is `npx eve@latest init .`.
 
 **Exit criteria**: `.env.local` populated with `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET_TOKEN`, Upstash KV vars, and `VERCEL_OIDC_TOKEN` (or an explicit `AI_GATEWAY_API_KEY` if you opted for the long-lived alternative). `pnpm` + `node 24` available. Vercel project linked.
 
-### Phase 1 — Spike (1 day): Ash without a channel
+### Phase 1 — Spike (1 day): Eve without a channel
 
 **Goal**: Prove the agent loop works end-to-end before paying for the channel adapter.
 
-- `pnpm create experimental-ash-agent` **run from this repo's root**, scaffolding the Ash app *into* `DropMate/` itself (not a subdirectory). Pick Gemini Flash as the model. The wizard creates `agent/agent.ts`, `agent/instructions.md`, `package.json`, `tsconfig.json`, and `.gitignore`; `PRD.md`, `PRD-ASH.md`, and `.claude/` survive untouched.
+- `npx eve@latest init .` **run from this repo's root** to add Eve to the existing project. Pick Gemini Flash as the model.
 - Add `@upstash/redis`, `chat`, `@chat-adapter/telegram` to the freshly scaffolded `package.json`.
 - Rewrite `agent/instructions.md` with the multilingual role + tone.
 - Implement 3 tools: `register_resident`, `register_package`, `confirm_pickup` (Redis-backed).
-- Add the built-in `agent/channels/ash.ts` so the session API is available.
-- Stand up a **separate thin webhook** at `/api/telegram` (a small Vercel function in `apps/telegram-webhook/` or inline in the same Ash app under `lib/`). This webhook receives Telegram updates via `@chat-adapter/telegram` and calls `POST http://localhost:3000/ash/v1/session` with the message text, then posts the streamed reply back via the adapter.
-- Manually map `chatId` → Ash `sessionId` in Redis so follow-up messages reach the same session.
+- Add the built-in `agent/channels/eve.ts` so the session API is available.
+- Stand up a **separate thin webhook** at `/api/telegram` (a small Vercel function in `apps/telegram-webhook/` or inline in the same Eve app under `lib/`). This webhook receives Telegram updates via `@chat-adapter/telegram` and calls `POST http://localhost:3000/eve/v1/session` with the message text, then posts the streamed reply back via the adapter.
+- Manually map `chatId` → Eve `sessionId` in Redis so follow-up messages reach the same session.
 - Test: registered residents, registered packages, pickup confirmation — all via real Telegram messages, end-to-end.
 
-**Exit criteria**: A Telegram message produces a model-generated reply that reflects Redis state. If this works, Ash is the right framework for DropMate. If it doesn't, fall back to the v0.2 plan (Next.js + Chat SDK direct).
+**Exit criteria**: A Telegram message produces a model-generated reply that reflects Redis state. If this works, Eve is the right framework for DropMate. If it doesn't, fall back to the v0.2 plan (Next.js + Chat SDK direct).
 
-### Phase 2 — Promote to a proper Ash channel (2–3 days)
+### Phase 2 — Promote to a proper Eve channel (2–3 days)
 
-**Goal**: Replace the external webhook with a first-class Ash channel so schedules, hooks, and continuation tokens work natively.
+**Goal**: Replace the external webhook with a first-class Eve channel so schedules, hooks, and channel-local addresses work natively.
 
 - Build `lib/telegram-channel/`:
   - `chat-instance.ts` — creates a singleton `new Chat({ adapters: { telegram: createTelegramAdapter() }, state: createRedisState() })` using Chat SDK.
-  - `inbound.ts` — registers `bot.onDirectMessage`, `bot.onNewMention`, `bot.onSubscribedMessage`, `bot.onSlashCommand`, `bot.onAction`; each handler builds an Ash `DeliverPayload` and resolves the channel's `deliver` hook.
-  - `outbound.ts` — implements Ash event handlers (`message.completed`, `actions.requested`) by calling `thread.post()`, `thread.post(<Card>...)`, or `thread.post(streamingAsyncIterable)`.
+  - `inbound.ts` — registers `bot.onDirectMessage`, `bot.onNewMention`, `bot.onSubscribedMessage`, `bot.onSlashCommand`, `bot.onAction`; each handler builds an Eve `DeliverPayload` and resolves the channel's `deliver` hook.
+  - `outbound.ts` — implements Eve event handlers (`message.completed`, `actions.requested`) by calling `thread.post()`, `thread.post(<Card>...)`, or `thread.post(streamingAsyncIterable)`.
   - `verify.ts` — checks `X-Telegram-Bot-Api-Secret-Token` against `process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN`.
-  - `index.ts` — exports `telegramChannel({ token, webhookSecret })` returning an Ash `ChannelAdapter<TelegramState>` with `kind: "telegram"`, `state: { chatId, isGroup, language, pendingReceptionRequestId }`, `getContinuationToken: () => "tg:" + state.chatId`.
-- `agent/channels/telegram.ts` — one-line export of `telegramChannel({ ... })`, identical shape to `agents/help-ash/agent/channels/twilio.ts` in the internal-agents reference repo.
+  - `index.ts` — exports `telegramChannel({ token, webhookSecret })` returning an Eve custom channel. Webhook routes call `from("tg:" + chatId).send(...)` with the Telegram state.
+- `agent/channels/telegram.ts` — one-line export of `telegramChannel({ ... })`, identical shape to `agents/help-eve/agent/channels/twilio.ts` in the internal-agents reference repo.
 - Implement remaining tools and the four skills.
 - Wire `schedules/reminder_48h.ts` with `receive(telegramChannel, { chatId: ... })` so reminders post via the same channel.
 - Delete the Phase 1 external webhook.
 
-**Exit criteria**: All four flows work end-to-end through the native channel. Schedules can post into specific chats. Continuation tokens survive across cold starts.
+**Exit criteria**: All four flows work end-to-end through the native channel. Schedules can post into specific chats. Channel-local address ownership survives across cold starts.
 
 ### Phase 3 — Open-source the channel (post-V1)
 
 **Goal**: Stop maintaining the channel as bespoke DropMate code.
 
-- Extract `lib/telegram-channel/` into a standalone package (`@dropmate/ash-channel-telegram` or similar).
-- Submit upstream to Ash as a candidate for `experimental-ash/channels/telegram`.
+- Extract `lib/telegram-channel/` into a standalone package (`@dropmate/eve-channel-telegram` or similar).
+- Submit upstream to Eve as a candidate for `eve/channels/telegram`.
 - When upstream lands, replace the import in `agent/channels/telegram.ts` and delete the package.
 
 ## 13. Open Questions

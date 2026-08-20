@@ -7,12 +7,12 @@
 # Vercel-primitives diagram (per v2.1 #124 / #125):
 #
 #   TELEGRAM      (origin ignite, no explicit event)
-#   ASH CHANNEL   (channel.start)
-#   ASH TOOLS     (registration / flow1 / flow2 / pickup)
+#   EVE CHANNEL   (channel.start)
+#   EVE TOOLS     (registration / flow1 / flow2 / pickup)
 #   VERCEL AI GATEWAY · gemini-2.5-flash    (classifier, vision)
 #   VERCEL AI GATEWAY · claude-opus-4.7     (agent)
-#   ASH AGENT     (agent.start)
-#   ASH SCHEDULES (schedule.fire — #125 lights this box in prod demos)
+#   EVE AGENT     (agent.start)
+#   EVE SCHEDULES (schedule.fire — #125 lights this box in prod demos)
 #   UPSTASH REDIS (redis.read / redis.write — forward-looking slot)
 #   TELEGRAM      (dm.start — return cable)
 #

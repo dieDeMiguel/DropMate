@@ -11,7 +11,7 @@
  * No session auth — schedules run from cron, not a user message.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { getPackage, setPackage, type Package } from "../../lib/redis.js";

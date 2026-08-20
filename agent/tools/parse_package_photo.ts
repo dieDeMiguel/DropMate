@@ -51,7 +51,7 @@
  * letting DM senders register via Flow 1.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { generateObject } from "ai";
 import { z } from "zod";
 

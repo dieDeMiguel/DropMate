@@ -24,7 +24,7 @@
  * empty / single / ambiguous cases.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { requireRegisteredTelegramCaller } from "../../lib/auth.js";
@@ -106,8 +106,8 @@ export default defineTool({
     "in one turn. The model is responsible for handling the empty / " +
     "single / ambiguous cases.",
   inputSchema,
-  async execute({ recipientName, recipientHouseNumber, carrier }) {
-    const caller = await requireRegisteredTelegramCaller("lookup_package");
+  async execute({ recipientName, recipientHouseNumber, carrier }, ctx) {
+    const caller = await requireRegisteredTelegramCaller("lookup_package", ctx);
 
     const needle = recipientName.trim().toLowerCase();
     const held = await listHeldPackagesForStreet(caller.street);

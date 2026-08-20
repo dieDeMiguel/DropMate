@@ -1,4 +1,4 @@
-import { defineInstrumentation } from "experimental-ash/instrumentation";
+import { defineInstrumentation } from "eve/instrumentation";
 import { registerOTel } from "@vercel/otel";
 
 export default defineInstrumentation({

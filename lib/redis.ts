@@ -28,7 +28,7 @@ export function getRedis(): Redis {
 }
 
 /**
- * Maps a Telegram `chatId` to the Ash session id used for that
+ * Maps a Telegram `chatId` to the Eve session id used for that
  * conversation. Required so multi-turn DMs reach the same session
  * across cold starts of the thin Phase 1 webhook.
  */
@@ -49,7 +49,7 @@ export async function setSessionIdForChat(
 }
 
 /**
- * Resident directory entry. Mirrors the Resident shape from PRD-ASH §7.
+ * Resident directory entry. Mirrors the Resident shape from PRD-EVE §7.
  *
  * `platformId` is the messenger-side user id (Telegram user id today,
  * portable to WhatsApp later) and is the primary key. `confirmed: true`
@@ -158,7 +158,7 @@ export async function findResidentByNameAndHouse(
 }
 
 /**
- * Package record. Mirrors the Package shape from PRD-ASH §7.
+ * Package record. Mirrors the Package shape from PRD-EVE §7.
  *
  * `recipientResidentId` is `null` when the recipient (the person the
  * package is addressed to) is not yet a registered resident — the

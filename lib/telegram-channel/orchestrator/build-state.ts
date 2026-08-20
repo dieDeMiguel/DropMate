@@ -128,7 +128,7 @@ function parseCallbackData(data: string): ParsedCallbackData {
 
 /**
  * Compose the agent-bound synthetic message for callback actions that
- * still fall through to `sendToAsh` (decline / remind / unknown).
+ * still fall through to `sendToEve` (decline / remind / unknown).
  *
  * `confirm_pickup` + `accept_reception_group` are channel-deterministic
  * (own callback-pickup-* / callback-accept-* state variants). Slice 7

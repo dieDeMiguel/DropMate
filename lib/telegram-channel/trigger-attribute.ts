@@ -11,15 +11,15 @@
  * Synchronous setAttribute on the active span is the canonical OTel
  * pattern. Earlier revisions of this helper resolved the API via
  * dynamic import + fire-and-forget `.then(...)`, which created a
- * timing ambiguity: the microtask could drain after `sendToAsh` had
+ * timing ambiguity: the microtask could drain after `sendToEve` had
  * already advanced past the span-open synchronous block, landing the
- * attribute on a sibling rather than the parent of the `ash.turn`
+ * attribute on a sibling rather than the parent of the `eve.turn`
  * span. With a static import the call site sets the attribute on the
  * span that's active at the precise point of invocation — no
  * microtask delay, no fire-and-forget race.
  *
  * `@opentelemetry/api` is declared as a direct dependency (it's
- * already pulled in transitively via `experimental-ash`'s
+ * already pulled in transitively via `eve`'s
  * instrumentation runtime + `@vercel/otel`; declaring it explicitly
  * pins the version we compile against and lets us drop the dynamic-
  * specifier indirection). Failures still propagate as silent no-ops:
@@ -27,7 +27,7 @@
  * observability metadata to crash an inbound webhook delivery.
  *
  * The attribute key `trigger` matches #74's working name. If a
- * framework-canonical alternative key surfaces in `experimental-ash`
+ * framework-canonical alternative key surfaces in `eve`
  * later, swap it here in one place rather than at every call site.
  *
  * Coarse channel attribution (`telegram` for the dashboard's channel
@@ -47,7 +47,7 @@ type SetAttributeFn = (key: string, value: string) => void;
  * Production wiring for `ProcessUpdateDeps.setTriggerAttribute`. Reads
  * the active span synchronously via the OTel global trace API and
  * stamps the `trigger` attribute on it. No-op if there's no active
- * span (e.g. unit tests, the spike webhook before Ash's
+ * span (e.g. unit tests, the spike webhook before Eve's
  * instrumentation runtime registers a global provider).
  *
  * Best-effort: any failure (no active span, span shim that throws on

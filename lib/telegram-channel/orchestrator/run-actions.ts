@@ -1,4 +1,4 @@
-import type { Session } from "experimental-ash/channels";
+import type { Session } from "eve/channels";
 
 import type {
   AcceptReceptionRequestInput,
@@ -58,11 +58,11 @@ export interface RunActionsDeps {
   ) => Promise<void>;
   readonly answerCallback: (callbackId: string, text?: string) => Promise<void>;
   readonly stripKeyboard: (chatId: number, messageId: number) => Promise<void>;
-  readonly sendToAsh: (
+  readonly sendToEve: (
     message: string,
     options: {
       readonly auth: TelegramSessionAuth | null;
-      readonly continuationToken: string;
+      readonly address: string;
       readonly state: TelegramChannelState;
     },
   ) => Promise<Session>;
@@ -239,10 +239,10 @@ async function executeOne(action: Action, deps: RunActionsDeps): Promise<void> {
       }
       return;
 
-    case "send-to-ash": {
-      const session = await deps.sendToAsh(action.message, {
+    case "send-to-eve": {
+      const session = await deps.sendToEve(action.message, {
         auth: action.auth,
-        continuationToken: action.continuationToken,
+        address: action.address,
         state: action.state,
       });
       deps.waitUntil(deps.drainSession(session, action.state.chatId));

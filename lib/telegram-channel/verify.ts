@@ -8,7 +8,7 @@
  * is hostile or misconfigured and must be rejected before the body is
  * parsed.
  *
- * Phase 2 (issue #19) of the Ash channel reuses this helper from both
+ * Phase 2 (issue #19) of the Eve channel reuses this helper from both
  * the inbound webhook route and the Chat SDK adapter's `verifyWebhook`
  * hook, so the same constant-time compare guards both entry points.
  *

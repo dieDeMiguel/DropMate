@@ -14,8 +14,7 @@
  * `language` learned from earlier DMs.
  */
 
-import { defineTool } from "experimental-ash/tools";
-import { getSession } from "experimental-ash/context";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { normaliseLanguageCode } from "../../lib/language.js";
@@ -54,9 +53,8 @@ export default defineTool({
     "session auth — do not ask the user for an ID. Returns the stored " +
     "Resident record.",
   inputSchema,
-  async execute({ name, street, houseNumber, floor, buzzerName }) {
-    const session = getSession();
-    const principal = session.auth.current ?? session.auth.initiator;
+  async execute({ name, street, houseNumber, floor, buzzerName }, ctx) {
+    const principal = ctx.session.auth.current ?? ctx.session.auth.initiator;
     if (!principal || principal.authenticator !== "telegram") {
       throw new Error(
         "register_resident requires a Telegram-authenticated caller; " +

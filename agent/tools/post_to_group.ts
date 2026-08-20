@@ -23,7 +23,7 @@
  * required, and the tool throws clearly if either is missing.
  */
 
-import { defineTool } from "experimental-ash/tools";
+import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { postToGroup } from "../../lib/telegram-channel/notify.js";

@@ -14,7 +14,7 @@
  *   - Tests don't have to monkey-patch `process.env` to keep the
  *     fetch off the real Bot API; they pass a sentinel string and
  *     assert on the URL.
- *   - Future multi-bot deployments (one Ash app serving several
+ *   - Future multi-bot deployments (one Eve app serving several
  *     `telegramChannel({ ... })` instances) get the right isolation
  *     for free.
  *

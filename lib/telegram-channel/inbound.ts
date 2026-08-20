@@ -4,7 +4,7 @@
  * Narrows a raw Telegram webhook update into the canonical
  * `TelegramInboundMessage` shape the agent's session API understands.
  * The Phase 1 spike webhook (`agent/channels/telegram.ts`) and the
- * upcoming Phase 2 Ash channel (`lib/telegram-channel/`) both call
+ * upcoming Phase 2 Eve channel (`lib/telegram-channel/`) both call
  * through here so the long-tail update types (edits, reactions,
  * channel posts, etc.) get rejected in exactly one place.
  *
@@ -43,7 +43,7 @@ export interface TelegramInboundMessage {
 
 /**
  * Canonical shape for a button-tap update. The orchestrator turns this
- * into a synthetic user message into the same Ash session and uses the
+ * into a synthetic user message into the same Eve session and uses the
  * `messageId` / `callbackId` fields to clean up the originating
  * keyboard and ack the tap.
  *

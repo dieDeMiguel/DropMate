@@ -13,10 +13,10 @@
  * sends via `notify_recipient`, not via the schedule's channel
  * delivery.
  *
- * See PRD §7 "Package lifecycle (Redis + Ash schedules)".
+ * See PRD §7 "Package lifecycle (Redis + Eve schedules)".
  */
 
-import { defineSchedule } from "experimental-ash/schedules";
+import { defineSchedule } from "eve/schedules";
 
 export default defineSchedule({
   cron: "0 * * * *",

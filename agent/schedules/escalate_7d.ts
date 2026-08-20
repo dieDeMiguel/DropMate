@@ -17,10 +17,10 @@
  * group announcement plus optional recipient DMs, which only works
  * via tool calls.
  *
- * See PRD §7 "Package lifecycle (Redis + Ash schedules)".
+ * See PRD §7 "Package lifecycle (Redis + Eve schedules)".
  */
 
-import { defineSchedule } from "experimental-ash/schedules";
+import { defineSchedule } from "eve/schedules";
 
 export default defineSchedule({
   cron: "0 */6 * * *",

@@ -12,7 +12,7 @@
  * and so the auth invariant has exactly one place to evolve.
  */
 
-import { getSession, type SessionAuthContext } from "experimental-ash/context";
+import type { SessionAuth, SessionAuthContext } from "eve/context";
 
 import { getResident, type Resident } from "./redis.js";
 
@@ -28,9 +28,10 @@ import { getResident, type Resident } from "./redis.js";
  * that REQUIRE a Telegram caller wrap this in
  * `requireRegisteredTelegramCaller`.
  */
-export function getTelegramPrincipal(): SessionAuthContext | null {
-  const session = getSession();
-  const principal = session.auth.current ?? session.auth.initiator;
+export function getTelegramPrincipal(
+  ctx: { readonly session: { readonly auth: SessionAuth } },
+): SessionAuthContext | null {
+  const principal = ctx.session.auth.current ?? ctx.session.auth.initiator;
   if (!principal || principal.authenticator !== "telegram") return null;
   return principal;
 }
@@ -43,11 +44,11 @@ export function getTelegramPrincipal(): SessionAuthContext | null {
  */
 export async function requireRegisteredTelegramCaller(
   toolName: string,
+  ctx: { readonly session: { readonly auth: SessionAuth } },
 ): Promise<Resident> {
-  const principal = getTelegramPrincipal();
+  const principal = getTelegramPrincipal(ctx);
   if (!principal) {
-    const session = getSession();
-    const raw = session.auth.current ?? session.auth.initiator;
+    const raw = ctx.session.auth.current ?? ctx.session.auth.initiator;
     throw new Error(
       `${toolName} requires a Telegram-authenticated caller; got authenticator=` +
         (raw?.authenticator ?? "<none>"),

@@ -346,7 +346,7 @@ export type State =
   // Any callback action that still falls through to the agent (legacy
   // `accept_reception_request`, `decline_reception_request`,
   // `remind_later`, unknown actions, malformed accept_reception_group).
-  // `synthetic` is the engineered user-message handed to `sendToAsh`.
+  // `synthetic` is the engineered user-message handed to `sendToEve`.
   | {
       readonly kind: "callback-agent";
       readonly inbound: TelegramInboundCallback;
@@ -375,7 +375,7 @@ export type State =
   // sees a free-text inbound. The synthetic is constrained (one
   // clarifying question, no tool calls) so the welcome-wall class of
   // failure cannot recur. `match` emits setTriggerAttribute +
-  // agent.start trace + sendToAsh.
+  // agent.start trace + sendToEve.
   | {
       readonly kind: "group-text-clarification";
       readonly inbound: TelegramInboundMessage;

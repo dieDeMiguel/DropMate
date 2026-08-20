@@ -6,7 +6,7 @@
  * the channel calls `confirmPickup` directly — no agent invocation.
  * Mirrors `lib/reception-request.ts::acceptReceptionRequest`: typed
  * error codes on `.code` so the channel can render dedicated toasts
- * + decide whether to strip the keyboard, no Ash-context dependency
+ * + decide whether to strip the keyboard, no Eve-context dependency
  * so the same function is trivially testable from a unit context
  * and trivially callable from any channel.
  *
