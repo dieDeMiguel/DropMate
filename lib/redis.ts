@@ -208,6 +208,8 @@ export interface Package {
   readonly holderResidentId: string | null;
   readonly carrier: PackageCarrier;
   readonly trackingNumber?: string;
+  /** Telegram-stable identity for the submitted photo; cannot fetch content. */
+  readonly telegramFileUniqueId?: string;
   readonly status: PackageStatus;
   readonly receivedAt: number;
   readonly pickedUpAt: number | null;
@@ -274,6 +276,32 @@ export async function setPackage(pkg: Package): Promise<void> {
   const redis = getRedis();
   await redis.set(packageKey(pkg.id), pkg);
   await redis.sadd(streetPackagesKey(pkg.streetId), pkg.id);
+}
+
+const PACKAGE_FINGERPRINT_KEY_PREFIX = "package:fingerprint:";
+
+export async function claimPackageFingerprint(
+  fingerprint: string,
+  pkg: Package,
+  ttlSeconds: number,
+): Promise<Package | null> {
+  const redis = getRedis();
+  const key = `${PACKAGE_FINGERPRINT_KEY_PREFIX}${fingerprint}`;
+  const claimed = await redis.set(key, pkg, { nx: true, ex: ttlSeconds });
+  if (claimed === "OK") return null;
+  return (await redis.get<Package>(key)) ?? pkg;
+}
+
+export async function releasePackageFingerprints(
+  fingerprints: readonly string[],
+): Promise<void> {
+  if (fingerprints.length === 0) return;
+  const redis = getRedis();
+  await redis.del(
+    ...fingerprints.map(
+      (fingerprint) => `${PACKAGE_FINGERPRINT_KEY_PREFIX}${fingerprint}`,
+    ),
+  );
 }
 
 /**

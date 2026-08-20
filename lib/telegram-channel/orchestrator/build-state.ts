@@ -12,6 +12,9 @@ import {
 } from "../../pickup.js";
 import {
   REGISTER_PACKAGE_HOLDER_NOT_REGISTERED_ERROR_CODE,
+  REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+  type PackageDuplicateMatch,
+  type PendingPackageRegistration,
   type RecipientResolution,
   type RegisterPackageInput,
   type RegisterPackageResult,
@@ -84,7 +87,19 @@ export interface BuildStateDeps {
   readonly registerPackage: (
     holder: Resident | null,
     input: RegisterPackageInput,
+    options?: { readonly allowDuplicate?: boolean },
   ) => Promise<RegisterPackageResult>;
+  readonly createPendingPackageRegistration: (args: {
+    readonly ownerUserId: number;
+    readonly chatId: number;
+    readonly input: RegisterPackageInput;
+    readonly duplicate: PackageDuplicateMatch;
+    readonly language: string | null;
+  }) => Promise<PendingPackageRegistration>;
+  readonly consumePendingPackageRegistration: (
+    ownerUserId: number,
+    id: string,
+  ) => Promise<PendingPackageRegistration | null>;
   readonly createReceptionRequest: (
     caller: Resident,
     input: CreateReceptionRequestInput,
@@ -241,6 +256,48 @@ async function buildCallbackPickupState(
       inbound: cb,
       language: caller.language ?? cb.fromLanguageCode,
     };
+  }
+}
+
+async function buildDuplicateCallbackState(
+  inbound: Inbound & { kind: "callback" },
+  pendingId: string,
+  action: "same" | "different",
+  deps: BuildStateDeps,
+): Promise<State> {
+  const cb = inbound.callback;
+  const pending = await deps.consumePendingPackageRegistration(
+    cb.fromUserId,
+    pendingId,
+  );
+  if (!pending) {
+    return { kind: "callback-duplicate-expired", inbound: cb };
+  }
+  if (action === "same") {
+    return { kind: "callback-duplicate-same", inbound: cb, pending };
+  }
+
+  const holder = await deps.getRegisteredResident(cb.fromUserId);
+  if (!holder) {
+    return { kind: "callback-duplicate-expired", inbound: cb };
+  }
+  try {
+    const result = await deps.registerPackage(holder, pending.input, {
+      allowDuplicate: true,
+    });
+    return {
+      kind: "callback-duplicate-different",
+      inbound: cb,
+      pending,
+      result,
+      groupChatId: deps.streetGroupChatId(holder.street),
+    };
+  } catch (err) {
+    console.error(
+      "[orchestrator/callback-duplicate] override registration failed",
+      err,
+    );
+    return { kind: "callback-duplicate-expired", inbound: cb };
   }
 }
 
@@ -498,14 +555,16 @@ async function buildDmPhotoShippingLabelState(
     recipient: parsed.recipientName,
     source: "dm-photo",
   });
+  const input: RegisterPackageInput = {
+    recipientName: parsed.recipientName,
+    recipientHouseNumber,
+    carrier: parsed.carrier,
+    trackingNumber: parsed.trackingNumber,
+    telegramFileUniqueId: inbound.photoFileUniqueId ?? undefined,
+  };
   let registered: RegisterPackageResult;
   try {
-    registered = await deps.registerPackage(holder, {
-      recipientName: parsed.recipientName,
-      recipientHouseNumber,
-      carrier: parsed.carrier,
-      trackingNumber: parsed.trackingNumber,
-    });
+    registered = await deps.registerPackage(holder, input);
     emitTrace("flow1", "register.end", {
       recipient: parsed.recipientName,
       resolution: registered.recipientResolution.kind,
@@ -522,6 +581,30 @@ async function buildDmPhotoShippingLabelState(
         kind: "dm-photo-flow1-holder-not-registered",
         inbound,
         language: inbound.fromLanguageCode,
+      };
+    }
+    if (
+      errorCode === REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE &&
+      holder &&
+      err &&
+      typeof err === "object" &&
+      "duplicate" in err &&
+      (err as { duplicate?: PackageDuplicateMatch }).duplicate
+    ) {
+      const duplicate = (err as { duplicate: PackageDuplicateMatch }).duplicate;
+      const pending = await deps.createPendingPackageRegistration({
+        ownerUserId: inbound.fromUserId,
+        chatId: inbound.chatId,
+        input,
+        duplicate,
+        language: holderLanguage,
+      });
+      return {
+        kind: "dm-photo-possible-duplicate",
+        inbound,
+        pendingId: pending.id,
+        duplicate,
+        language: holderLanguage,
       };
     }
     console.error(
@@ -1340,6 +1423,19 @@ export async function buildState(
 
       if (parsed.action === "accept_reception_group" && parsed.id) {
         return buildCallbackAcceptState(inbound, parsed.id, deps);
+      }
+
+      if (parsed.action === "duplicate_same" && parsed.id) {
+        return buildDuplicateCallbackState(inbound, parsed.id, "same", deps);
+      }
+
+      if (parsed.action === "duplicate_different" && parsed.id) {
+        return buildDuplicateCallbackState(
+          inbound,
+          parsed.id,
+          "different",
+          deps,
+        );
       }
 
       // Every other callback action (legacy `accept_reception_request`,

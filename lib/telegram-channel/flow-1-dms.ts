@@ -27,7 +27,11 @@
  */
 
 import type { InlineKeyboardMarkup } from "./send.js";
-import type { HolderSummary, ResidentRecipientSummary } from "../package.js";
+import type {
+  HolderSummary,
+  PackageDuplicateMatch,
+  ResidentRecipientSummary,
+} from "../package.js";
 
 /**
  * Single-button `[Abgeholt]` inline keyboard. `callback_data` is
@@ -425,6 +429,86 @@ export function buildHolderPackageStatusDmText(args: {
   return HOLDER_PACKAGE_STATUS_TEMPLATES[pickLanguage(args.language)][
     args.status
   ](args.recipientName, args.groupAsked ?? false);
+}
+
+const DUPLICATE_PACKAGE_PROMPTS: Readonly<
+  Record<SupportedLanguage, (name: string) => string>
+> = {
+  de: (name) =>
+    `⚠️ Das sieht nach demselben Paket für ${name} aus, das bereits registriert wurde. Ist es dasselbe Paket?`,
+  en: (name) =>
+    `⚠️ This looks like the same package for ${name} that was already registered. Is it the same package?`,
+  es: (name) =>
+    `⚠️ Parece el mismo paquete para ${name} que ya fue registrado. ¿Es el mismo paquete?`,
+  tr: (name) =>
+    `⚠️ Bu, ${name} için daha önce kaydedilen paketle aynı görünüyor. Aynı paket mi?`,
+};
+
+const DUPLICATE_PACKAGE_BUTTONS: Readonly<
+  Record<SupportedLanguage, { same: string; different: string }>
+> = {
+  de: { same: "Gleiches Paket", different: "Nein, anderes Paket" },
+  en: { same: "Same package", different: "No, different package" },
+  es: { same: "Mismo paquete", different: "No, paquete distinto" },
+  tr: { same: "Aynı paket", different: "Hayır, farklı paket" },
+};
+
+export function buildDuplicatePackagePrompt(args: {
+  readonly pendingId: string;
+  readonly duplicate: PackageDuplicateMatch;
+  readonly language: string | null | undefined;
+}): { text: string; keyboard: InlineKeyboardMarkup } {
+  const language = pickLanguage(args.language);
+  const labels = DUPLICATE_PACKAGE_BUTTONS[language];
+  return {
+    text: DUPLICATE_PACKAGE_PROMPTS[language](
+      args.duplicate.package.recipientName,
+    ),
+    keyboard: {
+      inline_keyboard: [
+        [
+          {
+            text: labels.same,
+            callback_data: `duplicate_same:${args.pendingId}`,
+          },
+          {
+            text: labels.different,
+            callback_data: `duplicate_different:${args.pendingId}`,
+          },
+        ],
+      ],
+    },
+  };
+}
+
+const DUPLICATE_PACKAGE_SAME_CONFIRMATIONS: Readonly<
+  Record<SupportedLanguage, string>
+> = {
+  de: "Alles klar — ich habe das Paket nicht noch einmal gepostet.",
+  en: "Got it — I didn’t post the package again.",
+  es: "Entendido — no volví a publicar el paquete.",
+  tr: "Tamam — paketi tekrar paylaşmadım.",
+};
+
+export function buildDuplicatePackageSameConfirmation(
+  language: string | null | undefined,
+): string {
+  return DUPLICATE_PACKAGE_SAME_CONFIRMATIONS[pickLanguage(language)];
+}
+
+const DUPLICATE_PACKAGE_EXPIRED_TOASTS: Readonly<
+  Record<SupportedLanguage, string>
+> = {
+  de: "Diese Bestätigung ist abgelaufen oder wurde bereits verwendet.",
+  en: "This confirmation expired or was already used.",
+  es: "Esta confirmación caducó o ya fue utilizada.",
+  tr: "Bu onayın süresi doldu veya daha önce kullanıldı.",
+};
+
+export function duplicatePackageExpiredToast(
+  language: string | null | undefined,
+): string {
+  return DUPLICATE_PACKAGE_EXPIRED_TOASTS[pickLanguage(language)];
 }
 
 /**

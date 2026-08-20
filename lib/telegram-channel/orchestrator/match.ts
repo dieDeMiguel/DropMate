@@ -15,6 +15,9 @@ import {
   buildDmTextPickupWaitingOnVolunteerText,
   buildGroupAckText,
   buildGroupLabelPrivacyNudge,
+  buildDuplicatePackagePrompt,
+  buildDuplicatePackageSameConfirmation,
+  duplicatePackageExpiredToast,
   buildHolderConfirmationDmText,
   buildHolderPackageStatusDmText,
   buildHolderNotRegisteredNudge,
@@ -159,6 +162,15 @@ export function match(state: State): { state: State; actions: Action[] } {
     case "callback-accept-unregistered":
       return { state, actions: callbackAcceptUnregisteredActions(state) };
 
+    case "callback-duplicate-same":
+      return { state, actions: callbackDuplicateSameActions(state) };
+
+    case "callback-duplicate-different":
+      return { state, actions: callbackDuplicateDifferentActions(state) };
+
+    case "callback-duplicate-expired":
+      return { state, actions: callbackDuplicateExpiredActions(state) };
+
     case "callback-agent":
       return { state, actions: callbackAgentActions(state) };
 
@@ -173,6 +185,9 @@ export function match(state: State): { state: State; actions: Action[] } {
 
     case "dm-photo-flow1-holder-not-registered":
       return { state, actions: dmPhotoFlow1HolderNotRegisteredActions(state) };
+
+    case "dm-photo-possible-duplicate":
+      return { state, actions: dmPhotoPossibleDuplicateActions(state) };
 
     case "dm-photo-flow2-created":
       return { state, actions: dmPhotoFlow2CreatedActions(state) };
@@ -654,6 +669,167 @@ function dmPhotoFlow1ContactRequiredActions(
         traceExtras: { kind: "flow1-holder-status", status: state.reason },
       },
     ),
+  ];
+}
+
+function dmPhotoPossibleDuplicateActions(
+  state: Extract<State, { kind: "dm-photo-possible-duplicate" }>,
+): Action[] {
+  const prompt = buildDuplicatePackagePrompt({
+    pendingId: state.pendingId,
+    duplicate: state.duplicate,
+    language: state.language,
+  });
+  return [
+    Action.sendDirectMessage(state.inbound.chatId, prompt.text, {
+      traceStage: "dm",
+      traceExtras: {
+        kind: "flow1-possible-duplicate",
+        reason: state.duplicate.reason,
+      },
+      keyboard: prompt.keyboard,
+    }),
+  ];
+}
+
+function callbackDuplicateSameActions(
+  state: Extract<State, { kind: "callback-duplicate-same" }>,
+): Action[] {
+  return [
+    Action.answerCallback(state.inbound.callbackId),
+    Action.stripKeyboard(state.inbound.chatId, state.inbound.messageId),
+    Action.sendDirectMessage(
+      state.pending.chatId,
+      buildDuplicatePackageSameConfirmation(state.pending.language),
+      {
+        traceStage: "dm",
+        traceExtras: { kind: "flow1-duplicate-confirmed" },
+      },
+    ),
+  ];
+}
+
+function callbackDuplicateDifferentActions(
+  state: Extract<State, { kind: "callback-duplicate-different" }>,
+): Action[] {
+  const actions: Action[] = [
+    Action.answerCallback(state.inbound.callbackId),
+    Action.stripKeyboard(state.inbound.chatId, state.inbound.messageId),
+  ];
+  const { result, pending, groupChatId } = state;
+
+  if (result.recipientResolution.kind === "resident") {
+    const recipient = result.recipientResolution.resident;
+    actions.push(
+      Action.sendDirectMessage(
+        pending.chatId,
+        buildHolderPackageStatusDmText({
+          recipientName: recipient.name,
+          language: pending.language,
+          status: "registered",
+        }),
+        {
+          traceStage: "dm",
+          traceExtras: {
+            kind: "flow1-holder-status",
+            status: "registered",
+          },
+        },
+      ),
+    );
+    if (result.receptionRequestFulfilled === null && groupChatId !== null) {
+      actions.push(
+        Action.sendDirectMessage(
+          groupChatId,
+          buildGroupAckText({ holder: result.holder, recipient }),
+          {
+            traceStage: "dm",
+            traceExtras: { kind: "flow1-group-ack" },
+          },
+        ),
+      );
+    }
+    const recipientChatId = Number(recipient.id);
+    if (Number.isFinite(recipientChatId)) {
+      actions.push(
+        Action.sendDirectMessage(
+          recipientChatId,
+          buildRecipientDmText({ holder: result.holder, recipient }),
+          {
+            traceStage: "dm",
+            traceExtras: { kind: "flow1-recipient" },
+            keyboard: buildPickupKeyboard(result.package.id),
+          },
+        ),
+      );
+    }
+    return actions;
+  }
+
+  const recipientName = result.package.recipientName;
+  if (result.recipientResolution.kind === "unknown") {
+    actions.push(
+      Action.sendDirectMessage(
+        pending.chatId,
+        buildHolderPackageStatusDmText({
+          recipientName,
+          language: pending.language,
+          status: "unknown",
+          groupAsked: groupChatId !== null,
+        }),
+        {
+          traceStage: "dm",
+          traceExtras: { kind: "flow1-holder-status", status: "unknown" },
+        },
+      ),
+    );
+    if (groupChatId !== null) {
+      actions.push(
+        Action.sendDirectMessage(
+          groupChatId,
+          buildUnknownRecipientGroupQuestion(
+            recipientName,
+            pending.language,
+          ),
+          {
+            traceStage: "dm",
+            traceExtras: { kind: "flow1-unknown-recipient" },
+          },
+        ),
+      );
+    }
+    return actions;
+  }
+
+  actions.push(
+    Action.sendDirectMessage(
+      pending.chatId,
+      buildHolderPackageStatusDmText({
+        recipientName,
+        language: pending.language,
+        status: "known_telegram",
+      }),
+      {
+        traceStage: "dm",
+        traceExtras: {
+          kind: "flow1-holder-status",
+          status: "known_telegram",
+        },
+      },
+    ),
+  );
+  return actions;
+}
+
+function callbackDuplicateExpiredActions(
+  state: Extract<State, { kind: "callback-duplicate-expired" }>,
+): Action[] {
+  return [
+    Action.answerCallback(
+      state.inbound.callbackId,
+      duplicatePackageExpiredToast(state.inbound.fromLanguageCode),
+    ),
+    Action.stripKeyboard(state.inbound.chatId, state.inbound.messageId),
   ];
 }
 

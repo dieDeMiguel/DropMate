@@ -30,6 +30,7 @@ describe("extractInboundMessage", () => {
       fromLastName: null,
       fromUsername: null,
       photoFileId: null,
+      photoFileUniqueId: null,
     });
   });
 
@@ -87,6 +88,7 @@ describe("extractInboundMessage", () => {
       fromLastName: null,
       fromUsername: null,
       photoFileId: null,
+      photoFileUniqueId: null,
     });
   });
 
@@ -125,9 +127,9 @@ describe("extractInboundMessage", () => {
         chat: { id: 100, type: "private" },
         from: { id: 200, language_code: "de" },
         photo: [
-          { file_id: "small", file_size: 1234, width: 90, height: 90 },
-          { file_id: "medium", file_size: 5678, width: 320, height: 320 },
-          { file_id: "large", file_size: 9999, width: 1280, height: 1280 },
+          { file_id: "small", file_unique_id: "same-photo", file_size: 1234, width: 90, height: 90 },
+          { file_id: "medium", file_unique_id: "same-photo", file_size: 5678, width: 320, height: 320 },
+          { file_id: "large", file_unique_id: "same-photo", file_size: 9999, width: 1280, height: 1280 },
         ],
       },
     };
@@ -141,6 +143,7 @@ describe("extractInboundMessage", () => {
       fromLastName: null,
       fromUsername: null,
       photoFileId: "large",
+      photoFileUniqueId: "same-photo",
     });
   });
 

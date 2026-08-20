@@ -31,6 +31,8 @@ import type {
   CreateReceptionRequestResult,
 } from "../reception-request.js";
 import type {
+  PackageDuplicateMatch,
+  PendingPackageRegistration,
   RecipientResolution,
   RegisterPackageInput,
   RegisterPackageResult,
@@ -133,7 +135,19 @@ export interface ProcessUpdateDeps {
   readonly registerPackage: (
     holder: Resident | null,
     input: RegisterPackageInput,
+    options?: { readonly allowDuplicate?: boolean },
   ) => Promise<RegisterPackageResult>;
+  readonly createPendingPackageRegistration: (args: {
+    readonly ownerUserId: number;
+    readonly chatId: number;
+    readonly input: RegisterPackageInput;
+    readonly duplicate: PackageDuplicateMatch;
+    readonly language: string | null;
+  }) => Promise<PendingPackageRegistration>;
+  readonly consumePendingPackageRegistration: (
+    ownerUserId: number,
+    id: string,
+  ) => Promise<PendingPackageRegistration | null>;
   readonly resolveRecipient: (
     recipientName: string,
     recipientHouseNumber: string,

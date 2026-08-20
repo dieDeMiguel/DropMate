@@ -2,7 +2,11 @@ import type { PackageCarrier } from "../../redis.js";
 import type { ReceptionRequest, Resident } from "../../redis.js";
 import type { ConfirmPickupResult } from "../../pickup.js";
 import type { AcceptReceptionRequestResult } from "../../reception-request.js";
-import type { RegisterPackageResult } from "../../package.js";
+import type {
+  PackageDuplicateMatch,
+  PendingPackageRegistration,
+  RegisterPackageResult,
+} from "../../package.js";
 import type {
   TelegramInboundCallback,
   TelegramInboundMessage,
@@ -130,6 +134,13 @@ export type State =
   | {
       readonly kind: "dm-photo-flow1-holder-not-registered";
       readonly inbound: TelegramInboundMessage;
+      readonly language: string | null;
+    }
+  | {
+      readonly kind: "dm-photo-possible-duplicate";
+      readonly inbound: TelegramInboundMessage;
+      readonly pendingId: string;
+      readonly duplicate: PackageDuplicateMatch;
       readonly language: string | null;
     }
   // Flow 2 success — tracking page parsed at high-conf, registered caller,
@@ -343,6 +354,22 @@ export type State =
   // keyboard stays live so the tapper can register and retry.
   | {
       readonly kind: "callback-accept-unregistered";
+      readonly inbound: TelegramInboundCallback;
+    }
+  | {
+      readonly kind: "callback-duplicate-same";
+      readonly inbound: TelegramInboundCallback;
+      readonly pending: PendingPackageRegistration;
+    }
+  | {
+      readonly kind: "callback-duplicate-different";
+      readonly inbound: TelegramInboundCallback;
+      readonly result: RegisterPackageResult;
+      readonly pending: PendingPackageRegistration;
+      readonly groupChatId: number | null;
+    }
+  | {
+      readonly kind: "callback-duplicate-expired";
       readonly inbound: TelegramInboundCallback;
     }
   // Any callback action that still falls through to the agent (legacy

@@ -15,6 +15,11 @@ import {
 import type { Package, ReceptionRequest, Resident } from "../redis.js";
 import type { RegisterPackageResult } from "../package.js";
 import {
+  REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+  RegisterPackageError,
+  type PendingPackageRegistration,
+} from "../package.js";
+import {
   PICKUP_ALREADY_DONE_ERROR_CODE,
   PICKUP_NOT_RECIPIENT_ERROR_CODE,
   type ConfirmPickupResult,
@@ -95,6 +100,8 @@ interface BuiltDeps {
   sendDirectMessage: ReturnType<typeof vi.fn>;
   registerResident: ReturnType<typeof vi.fn>;
   setTriggerAttribute: ReturnType<typeof vi.fn>;
+  createPendingPackageRegistration: ReturnType<typeof vi.fn>;
+  consumePendingPackageRegistration: ReturnType<typeof vi.fn>;
 }
 
 type ParsedPackagePhoto = Awaited<
@@ -131,6 +138,8 @@ function buildDeps(overrides: {
   matchedReceptionRequestsForVolunteerError?: Error;
   residentByPlatformId?: Resident | null;
   residentByPlatformIdError?: Error;
+  createPendingPackageRegistrationResult?: PendingPackageRegistration;
+  consumePendingPackageRegistrationResult?: PendingPackageRegistration | null;
 } = {}): BuiltDeps {
   const session = overrides.session ?? makeSession("sess_new");
   const sendToEve = vi.fn().mockResolvedValue(session);
@@ -444,6 +453,14 @@ function buildDeps(overrides: {
     .fn()
     .mockResolvedValue(overrides.registerResult ?? defaultRegisterResult);
   const setTriggerAttribute = vi.fn();
+  const createPendingPackageRegistration = vi.fn().mockResolvedValue(
+    overrides.createPendingPackageRegistrationResult ?? ({} as never),
+  );
+  const consumePendingPackageRegistration = vi.fn().mockResolvedValue(
+    "consumePendingPackageRegistrationResult" in overrides
+      ? overrides.consumePendingPackageRegistrationResult
+      : null,
+  );
   return {
     sendToEve,
     waitUntil,
@@ -471,6 +488,8 @@ function buildDeps(overrides: {
     sendDirectMessage,
     registerResident,
     setTriggerAttribute,
+    createPendingPackageRegistration,
+    consumePendingPackageRegistration,
     deps: {
       expectedSecret:
         "expectedSecret" in overrides ? overrides.expectedSecret : SECRET,
@@ -500,6 +519,8 @@ function buildDeps(overrides: {
       sendDirectMessage,
       registerResident,
       setTriggerAttribute,
+      createPendingPackageRegistration,
+      consumePendingPackageRegistration,
     },
   };
 }
@@ -645,6 +666,7 @@ describe("processInboundTelegramUpdate", () => {
     function groupPhotoUpdate(opts: {
       caption?: string;
       photoFileIds?: ReadonlyArray<string>;
+      photoFileUniqueId?: string;
       chatId?: number;
       fromUserId?: number;
       languageCode?: string;
@@ -665,6 +687,7 @@ describe("processInboundTelegramUpdate", () => {
           },
           photo: (opts.photoFileIds ?? ["only"]).map((file_id) => ({
             file_id,
+            file_unique_id: opts.photoFileUniqueId ?? "photo-unique-default",
             file_size: 100,
             width: 90,
             height: 90,
@@ -922,6 +945,7 @@ describe("processInboundTelegramUpdate", () => {
       languageCode?: string;
       caption?: string;
       photoFileIds?: ReadonlyArray<string>;
+      photoFileUniqueId?: string;
     } = {}): Record<string, unknown> {
       return {
         update_id: opts.updateId ?? 200,
@@ -942,6 +966,7 @@ describe("processInboundTelegramUpdate", () => {
             : {}),
           photo: (opts.photoFileIds ?? ["only"]).map((file_id) => ({
             file_id,
+            file_unique_id: opts.photoFileUniqueId ?? "photo-unique-default",
             file_size: 1024,
             width: 1024,
             height: 1024,
@@ -951,6 +976,105 @@ describe("processInboundTelegramUpdate", () => {
     }
 
     describe("kind='shipping_label' → Flow 1 register (privacy-correct entry surface)", () => {
+      it("possible duplicate → asks privately with same/different buttons and does not post to the group", async () => {
+        const holder = dmRegisteredResident("en");
+        const existingPackage: Package = {
+          id: "pkg_existing",
+          streetId: holder.street,
+          recipientResidentId: null,
+          recipientName: "Laura Struck",
+          recipientHouseNumber: "69",
+          holderResidentId: holder.id,
+          carrier: "DHL",
+          status: "held",
+          receivedAt: Date.now() - 60_000,
+          pickedUpAt: null,
+          reminded: false,
+          telegramFileUniqueId: "photo-laura",
+        };
+        const duplicate = {
+          package: existingPackage,
+          reason: "telegram_file" as const,
+        };
+        const input = {
+          recipientName: "Laura Struck",
+          recipientHouseNumber: "69",
+          carrier: "DHL" as const,
+          telegramFileUniqueId: "photo-laura",
+        };
+        const pending: PendingPackageRegistration = {
+          id: "pending-laura",
+          ownerUserId: 42,
+          chatId: 42,
+          input,
+          duplicate,
+          language: "en",
+          createdAt: Date.now(),
+        };
+        const duplicateError = new RegisterPackageError(
+          REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+          "possible duplicate",
+          duplicate,
+        );
+        const {
+          deps,
+          registerPackage,
+          createPendingPackageRegistration,
+          sendDirectMessage,
+        } = buildDeps({
+          registeredResident: holder,
+          parsedPackagePhoto: {
+            kind: "shipping_label",
+            carrier: "DHL",
+            recipientName: "Laura Struck",
+            recipientHouseNumber: "69",
+            confidence: "high",
+            reason: "clear label",
+          },
+          registerPackageError: duplicateError,
+          createPendingPackageRegistrationResult: pending,
+        });
+
+        await processInboundTelegramUpdate(
+          makeRequest(
+            dmPhotoUpdate({
+              updateId: 201,
+              fromUserId: 42,
+              languageCode: "en",
+              photoFileUniqueId: "photo-laura",
+            }),
+          ),
+          deps,
+        );
+
+        expect(registerPackage).toHaveBeenCalledWith(holder, input);
+        expect(createPendingPackageRegistration).toHaveBeenCalledWith({
+          ownerUserId: 42,
+          chatId: 42,
+          input,
+          duplicate,
+          language: "en",
+        });
+        expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+        const [chatId, text, , keyboard] = sendDirectMessage.mock.calls[0]!;
+        expect(chatId).toBe(42);
+        expect(text).toContain("same package for Laura Struck");
+        expect(keyboard).toEqual({
+          inline_keyboard: [
+            [
+              {
+                text: "Same package",
+                callback_data: "duplicate_same:pending-laura",
+              },
+              {
+                text: "No, different package",
+                callback_data: "duplicate_different:pending-laura",
+              },
+            ],
+          ],
+        });
+      });
+
       it("high-conf + resident recipient: registers + posts group ack to streetGroupChatId + DMs recipient with [Abgeholt] keyboard, no agent", async () => {
         const fileUrl =
           "https://api.telegram.org/file/bot111:AAA/photos/file_77.jpg";
@@ -1004,6 +1128,7 @@ describe("processInboundTelegramUpdate", () => {
           recipientHouseNumber: "88",
           carrier: "DHL",
           trackingNumber: "00340434161094021899",
+          telegramFileUniqueId: "photo-unique-default",
         });
         // streetGroupChatId resolved for the holder's street.
         expect(streetGroupChatId).toHaveBeenCalledWith("Methfesselstraße");
@@ -1795,6 +1920,175 @@ describe("processInboundTelegramUpdate — callback_query", () => {
       },
     };
   }
+
+  const duplicatePackage: Package = {
+    id: "pkg_existing",
+    streetId: "Methfesselstraße",
+    recipientResidentId: null,
+    recipientName: "Laura Struck",
+    recipientHouseNumber: "69",
+    holderResidentId: "patricia",
+    carrier: "DHL",
+    status: "held",
+    receivedAt: Date.now() - 60_000,
+    pickedUpAt: null,
+    reminded: false,
+  };
+  const duplicatePending: PendingPackageRegistration = {
+    id: "pending-laura",
+    ownerUserId: 42,
+    chatId: 42,
+    input: {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL",
+      telegramFileUniqueId: "photo-new",
+    },
+    duplicate: { package: duplicatePackage, reason: "recent_composite" },
+    language: "en",
+    createdAt: Date.now(),
+  };
+
+  it("same package → consumes the intent once, removes buttons, and does not register or post", async () => {
+    const {
+      deps,
+      consumePendingPackageRegistration,
+      registerPackage,
+      answerCallback,
+      stripKeyboard,
+      sendDirectMessage,
+    } = buildDeps({
+      consumePendingPackageRegistrationResult: duplicatePending,
+    });
+
+    await processInboundTelegramUpdate(
+      makeRequest(
+        cbUpdate({
+          chatId: 42,
+          messageId: 900,
+          fromUserId: 42,
+          languageCode: "en",
+          data: "duplicate_same:pending-laura",
+        }),
+      ),
+      deps,
+    );
+
+    expect(consumePendingPackageRegistration).toHaveBeenCalledWith(
+      42,
+      "pending-laura",
+    );
+    expect(registerPackage).not.toHaveBeenCalled();
+    expect(answerCallback).toHaveBeenCalledWith("cb_abc");
+    expect(stripKeyboard).toHaveBeenCalledWith(42, 900);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+    expect(sendDirectMessage.mock.calls[0]![0]).toBe(42);
+    expect(sendDirectMessage.mock.calls[0]![1]).toContain("didn’t post");
+  });
+
+  it("different package → consumes once, bypasses dedupe, then sends normal holder and group messages", async () => {
+    const holder: Resident = {
+      id: "patricia",
+      name: "Patricia Höfer",
+      street: "Methfesselstraße",
+      houseNumber: "90",
+      platformId: "42",
+      platform: "telegram",
+      language: "en",
+      availabilityPatterns: [],
+      registeredAt: Date.now(),
+      source: "explicit",
+      confirmed: true,
+    };
+    const result: RegisterPackageResult = {
+      package: { ...duplicatePackage, id: "pkg_distinct" },
+      holder: {
+        id: holder.id,
+        platformId: holder.platformId,
+        name: holder.name,
+        houseNumber: holder.houseNumber,
+        floor: null,
+        buzzerName: null,
+        language: "en",
+      },
+      recipientResolution: { kind: "unknown" },
+      receptionRequestFulfilled: null,
+    };
+    const {
+      deps,
+      registerPackage,
+      consumePendingPackageRegistration,
+      sendDirectMessage,
+      stripKeyboard,
+    } = buildDeps({
+      registeredResident: holder,
+      registerPackageResult: result,
+      consumePendingPackageRegistrationResult: duplicatePending,
+      streetGroupChatId: -100123,
+    });
+
+    await processInboundTelegramUpdate(
+      makeRequest(
+        cbUpdate({
+          chatId: 42,
+          messageId: 901,
+          fromUserId: 42,
+          languageCode: "en",
+          data: "duplicate_different:pending-laura",
+        }),
+      ),
+      deps,
+    );
+
+    expect(consumePendingPackageRegistration).toHaveBeenCalledWith(
+      42,
+      "pending-laura",
+    );
+    expect(registerPackage).toHaveBeenCalledWith(
+      holder,
+      duplicatePending.input,
+      { allowDuplicate: true },
+    );
+    expect(stripKeyboard).toHaveBeenCalledWith(42, 901);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(2);
+    expect(sendDirectMessage.mock.calls[0]![0]).toBe(42);
+    expect(sendDirectMessage.mock.calls[0]![1]).toContain(
+      "not registered with DropMate",
+    );
+    expect(sendDirectMessage.mock.calls[1]![0]).toBe(-100123);
+    expect(sendDirectMessage.mock.calls[1]![1]).toContain("Laura Struck");
+  });
+
+  it("foreign, replayed, or expired duplicate callback cannot register", async () => {
+    const {
+      deps,
+      consumePendingPackageRegistration,
+      registerPackage,
+      answerCallback,
+      stripKeyboard,
+    } = buildDeps({ consumePendingPackageRegistrationResult: null });
+
+    await processInboundTelegramUpdate(
+      makeRequest(
+        cbUpdate({
+          chatId: 42,
+          messageId: 902,
+          fromUserId: 999,
+          languageCode: "en",
+          data: "duplicate_different:pending-laura",
+        }),
+      ),
+      deps,
+    );
+
+    expect(consumePendingPackageRegistration).toHaveBeenCalledWith(
+      999,
+      "pending-laura",
+    );
+    expect(registerPackage).not.toHaveBeenCalled();
+    expect(answerCallback.mock.calls[0]![1]).toMatch(/expired|already used/i);
+    expect(stripKeyboard).toHaveBeenCalledWith(42, 902);
+  });
 
   it("hands a stale 'accept_reception_request:req_99' callback to the agent via the generic default synthetic (Slice 7 #138 — backing tool deleted)", async () => {
     // The v2.1 group-card flow uses `accept_reception_group:<id>` — the

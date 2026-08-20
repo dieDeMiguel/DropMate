@@ -28,11 +28,17 @@
  * @see lib/telegram-channel/flow-1-dms.ts      — group ack + DM builders
  */
 
+import { createHash } from "node:crypto";
+
 import {
+  claimPackageFingerprint,
   findKnownTelegramUserByName,
   findOpenReceptionRequestForRecipient,
   findResidentByNameAndHouse,
+  getRedis,
+  listPackagesForStreet,
   newPackageId,
+  releasePackageFingerprints,
   setPackage,
   setReceptionRequest,
   type KnownTelegramUser,
@@ -154,6 +160,31 @@ export interface RegisterPackageInput {
   readonly recipientHouseNumber: string;
   readonly carrier?: PackageCarrier;
   readonly trackingNumber?: string;
+  readonly telegramFileUniqueId?: string;
+}
+
+export interface RegisterPackageOptions {
+  readonly allowDuplicate?: boolean;
+}
+
+export type PackageDuplicateReason =
+  | "telegram_file"
+  | "tracking_number"
+  | "recent_composite";
+
+export interface PackageDuplicateMatch {
+  readonly package: Package;
+  readonly reason: PackageDuplicateReason;
+}
+
+export interface PendingPackageRegistration {
+  readonly id: string;
+  readonly ownerUserId: number;
+  readonly chatId: number;
+  readonly input: RegisterPackageInput;
+  readonly duplicate: PackageDuplicateMatch;
+  readonly language: string | null;
+  readonly createdAt: number;
 }
 
 export interface RegisterPackageResult {
@@ -179,17 +210,158 @@ export interface RegisterPackageResult {
  */
 export const REGISTER_PACKAGE_HOLDER_NOT_REGISTERED_ERROR_CODE =
   "REGISTER_PACKAGE_HOLDER_NOT_REGISTERED" as const;
+export const REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE =
+  "REGISTER_PACKAGE_POSSIBLE_DUPLICATE" as const;
 
 export type RegisterPackageErrorCode =
-  typeof REGISTER_PACKAGE_HOLDER_NOT_REGISTERED_ERROR_CODE;
+  | typeof REGISTER_PACKAGE_HOLDER_NOT_REGISTERED_ERROR_CODE
+  | typeof REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE;
 
 export class RegisterPackageError extends Error {
   readonly code: RegisterPackageErrorCode;
-  constructor(code: RegisterPackageErrorCode, message: string) {
+  readonly duplicate?: PackageDuplicateMatch;
+  constructor(
+    code: RegisterPackageErrorCode,
+    message: string,
+    duplicate?: PackageDuplicateMatch,
+  ) {
     super(message);
     this.name = "RegisterPackageError";
     this.code = code;
+    this.duplicate = duplicate;
   }
+}
+
+const DUPLICATE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DUPLICATE_WINDOW_SECONDS = DUPLICATE_WINDOW_MS / 1000;
+
+function normaliseIdentity(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function normaliseTracking(value: string | undefined): string | null {
+  if (!value) return null;
+  const normalised = normaliseIdentity(value);
+  return normalised.length > 0 ? normalised : null;
+}
+
+function hashFingerprint(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function packageFingerprintCandidates(
+  holder: Resident,
+  input: RegisterPackageInput,
+): readonly { fingerprint: string; reason: PackageDuplicateReason }[] {
+  const candidates: { fingerprint: string; reason: PackageDuplicateReason }[] = [];
+  if (input.telegramFileUniqueId) {
+    candidates.push({
+      fingerprint: hashFingerprint(`telegram:${input.telegramFileUniqueId}`),
+      reason: "telegram_file",
+    });
+  }
+  const tracking = normaliseTracking(input.trackingNumber);
+  if (tracking) {
+    candidates.push({
+      fingerprint: hashFingerprint(`tracking:${tracking}`),
+      reason: "tracking_number",
+    });
+  }
+  candidates.push({
+    fingerprint: hashFingerprint(
+      [
+        "composite",
+        holder.id,
+        normaliseIdentity(input.recipientName),
+        normaliseIdentity(input.recipientHouseNumber),
+        input.carrier ?? "unknown",
+      ].join(":"),
+    ),
+    reason: "recent_composite",
+  });
+  return candidates;
+}
+
+const PENDING_PACKAGE_REGISTRATION_KEY_PREFIX = "package:pending-duplicate:";
+const PENDING_PACKAGE_REGISTRATION_TTL_SECONDS = 60 * 60;
+
+function pendingPackageRegistrationKey(ownerUserId: number, id: string): string {
+  return `${PENDING_PACKAGE_REGISTRATION_KEY_PREFIX}${ownerUserId}:${id}`;
+}
+
+export async function createPendingPackageRegistration(args: {
+  readonly ownerUserId: number;
+  readonly chatId: number;
+  readonly input: RegisterPackageInput;
+  readonly duplicate: PackageDuplicateMatch;
+  readonly language: string | null;
+}): Promise<PendingPackageRegistration> {
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const pending: PendingPackageRegistration = {
+    id,
+    ownerUserId: args.ownerUserId,
+    chatId: args.chatId,
+    input: args.input,
+    duplicate: args.duplicate,
+    language: args.language,
+    createdAt: Date.now(),
+  };
+  await getRedis().set(
+    pendingPackageRegistrationKey(args.ownerUserId, id),
+    pending,
+    { ex: PENDING_PACKAGE_REGISTRATION_TTL_SECONDS },
+  );
+  return pending;
+}
+
+/** Atomically consumes an override intent scoped to the user who created it. */
+export async function consumePendingPackageRegistration(
+  ownerUserId: number,
+  id: string,
+): Promise<PendingPackageRegistration | null> {
+  return (
+    (await getRedis().getdel<PendingPackageRegistration>(
+      pendingPackageRegistrationKey(ownerUserId, id),
+    )) ?? null
+  );
+}
+
+async function findPossibleDuplicate(
+  holder: Resident,
+  input: RegisterPackageInput,
+): Promise<PackageDuplicateMatch | null> {
+  const existing = await listPackagesForStreet(holder.street);
+  const recentCutoff = Date.now() - DUPLICATE_WINDOW_MS;
+  const tracking = normaliseTracking(input.trackingNumber);
+  const recipientName = normaliseIdentity(input.recipientName);
+  const houseNumber = normaliseIdentity(input.recipientHouseNumber);
+
+  for (const pkg of existing) {
+    if (
+      input.telegramFileUniqueId &&
+      pkg.telegramFileUniqueId === input.telegramFileUniqueId
+    ) {
+      return { package: pkg, reason: "telegram_file" };
+    }
+    const existingTracking = normaliseTracking(pkg.trackingNumber);
+    if (tracking && existingTracking === tracking) {
+      return { package: pkg, reason: "tracking_number" };
+    }
+    if (pkg.holderResidentId !== holder.id || pkg.status !== "held") continue;
+    if (
+      pkg.receivedAt >= recentCutoff &&
+      normaliseIdentity(pkg.recipientName) === recipientName &&
+      normaliseIdentity(pkg.recipientHouseNumber) === houseNumber &&
+      pkg.carrier === (input.carrier ?? "unknown")
+    ) {
+      return { package: pkg, reason: "recent_composite" };
+    }
+  }
+  return null;
 }
 
 function summariseHolder(holder: Resident): HolderSummary {
@@ -282,12 +454,26 @@ export async function resolveRecipient(
 export async function registerPackage(
   holder: Resident | null,
   input: RegisterPackageInput,
+  options: RegisterPackageOptions = {},
 ): Promise<RegisterPackageResult> {
   if (!holder) {
     throw new RegisterPackageError(
       REGISTER_PACKAGE_HOLDER_NOT_REGISTERED_ERROR_CODE,
       "registerPackage: caller is not a registered resident — they must /register before recording a package they are holding.",
     );
+  }
+
+  const dedupeEligible =
+    Boolean(input.telegramFileUniqueId) || normaliseTracking(input.trackingNumber) !== null;
+  if (!options.allowDuplicate && dedupeEligible) {
+    const duplicate = await findPossibleDuplicate(holder, input);
+    if (duplicate) {
+      throw new RegisterPackageError(
+        REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+        `registerPackage: possible duplicate of ${duplicate.package.id}`,
+        duplicate,
+      );
+    }
   }
 
   const resolution = await resolveRecipient(
@@ -311,6 +497,7 @@ export async function registerPackage(
     holderResidentId: holder.id,
     carrier: input.carrier ?? "unknown",
     trackingNumber: input.trackingNumber,
+    telegramFileUniqueId: input.telegramFileUniqueId,
     status: "held",
     receivedAt: Date.now(),
     pickedUpAt: null,
@@ -318,7 +505,32 @@ export async function registerPackage(
     receptionRequestId: openRequest?.id,
   };
 
-  await setPackage(pkg);
+  const claimedFingerprints: string[] = [];
+  if (!options.allowDuplicate && dedupeEligible) {
+    for (const candidate of packageFingerprintCandidates(holder, input)) {
+      const existing = await claimPackageFingerprint(
+        candidate.fingerprint,
+        pkg,
+        DUPLICATE_WINDOW_SECONDS,
+      );
+      if (existing) {
+        await releasePackageFingerprints(claimedFingerprints);
+        throw new RegisterPackageError(
+          REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+          `registerPackage: possible duplicate of ${existing.id}`,
+          { package: existing, reason: candidate.reason },
+        );
+      }
+      claimedFingerprints.push(candidate.fingerprint);
+    }
+  }
+
+  try {
+    await setPackage(pkg);
+  } catch (err) {
+    await releasePackageFingerprints(claimedFingerprints);
+    throw err;
+  }
 
   let fulfillment: ReceptionRequestFulfillmentSummary | null = null;
   if (openRequest) {

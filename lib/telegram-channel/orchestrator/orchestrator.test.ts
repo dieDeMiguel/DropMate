@@ -1304,6 +1304,8 @@ function makeBuildDeps(overrides: Partial<BuildStateDeps> = {}): BuildStateDeps 
       recipientResolution: { kind: "unknown" } as never,
       receptionRequestFulfilled: null,
     }),
+    createPendingPackageRegistration: vi.fn().mockResolvedValue({} as never),
+    consumePendingPackageRegistration: vi.fn().mockResolvedValue(null),
     createReceptionRequest: vi.fn().mockResolvedValue({
       receptionRequest: {} as never,
     }),

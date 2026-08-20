@@ -42,7 +42,12 @@ import {
   acceptReceptionRequest,
   createReceptionRequest,
 } from "../reception-request.js";
-import { registerPackage, resolveRecipient } from "../package.js";
+import {
+  consumePendingPackageRegistration,
+  createPendingPackageRegistration,
+  registerPackage,
+  resolveRecipient,
+} from "../package.js";
 import { confirmPickup } from "../pickup.js";
 import { registerResident } from "../registration.js";
 import {
@@ -303,7 +308,10 @@ export function telegramChannel(config: TelegramChannelConfig) {
                 messages: [],
               });
             },
-            registerPackage: (holder, input) => registerPackage(holder, input),
+            registerPackage: (holder, input, options) =>
+              registerPackage(holder, input, options),
+            createPendingPackageRegistration,
+            consumePendingPackageRegistration,
             resolveRecipient: (recipientName, recipientHouseNumber) =>
               resolveRecipient(recipientName, recipientHouseNumber),
             confirmPickup: (caller, packageId) =>

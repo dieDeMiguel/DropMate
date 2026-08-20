@@ -39,6 +39,8 @@ export interface TelegramInboundMessage {
    * it to the agent.
    */
   readonly photoFileId: string | null;
+  /** Stable across Telegram forwards and resized variants; not downloadable. */
+  readonly photoFileUniqueId?: string | null;
 }
 
 /**
@@ -71,6 +73,7 @@ export interface TelegramInboundCallback {
  */
 export interface TelegramPhotoSize {
   readonly file_id: string;
+  readonly file_unique_id?: string;
   readonly file_size?: number;
   readonly width: number;
   readonly height: number;
@@ -196,5 +199,6 @@ export function extractInboundMessage(
     fromLastName: msg.from?.last_name ?? null,
     fromUsername: msg.from?.username ?? null,
     photoFileId: photo?.file_id ?? null,
+    photoFileUniqueId: photo?.file_unique_id ?? null,
   };
 }

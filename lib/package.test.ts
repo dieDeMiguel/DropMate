@@ -22,6 +22,7 @@ const residentStore = vi.hoisted(() => new Map<string, Resident>());
 const knownTgStore = vi.hoisted(() => new Map<number, KnownTelegramUser>());
 const requestStore = vi.hoisted(() => new Map<string, ReceptionRequest>());
 const packageStore = vi.hoisted(() => new Map<string, Package>());
+const fingerprintStore = vi.hoisted(() => new Map<string, Package>());
 
 vi.mock("./redis.js", async () => {
   const actual = await vi.importActual<typeof import("./redis.js")>(
@@ -76,6 +77,23 @@ vi.mock("./redis.js", async () => {
     },
     async setPackage(pkg: Package) {
       packageStore.set(pkg.id, pkg);
+    },
+    async listPackagesForStreet(streetId: string) {
+      return Array.from(packageStore.values()).filter(
+        (pkg) => pkg.streetId === streetId,
+      );
+    },
+    async claimPackageFingerprint(
+      fingerprint: string,
+      pkg: Package,
+    ) {
+      const existing = fingerprintStore.get(fingerprint);
+      if (existing) return existing;
+      fingerprintStore.set(fingerprint, pkg);
+      return null;
+    },
+    async releasePackageFingerprints(fingerprints: readonly string[]) {
+      for (const fingerprint of fingerprints) fingerprintStore.delete(fingerprint);
     },
     async setReceptionRequest(req: ReceptionRequest) {
       requestStore.set(req.id, req);
@@ -157,6 +175,7 @@ describe("registerPackage (v2.1 #106 — channel-deterministic Flow 1)", () => {
     knownTgStore.clear();
     requestStore.clear();
     packageStore.clear();
+    fingerprintStore.clear();
   });
 
   it("registers a Package when the holder is a registered resident and the recipient resolves to another registered resident", async () => {
@@ -295,6 +314,146 @@ describe("registerPackage (v2.1 #106 — channel-deterministic Flow 1)", () => {
 
     expect(result.package.carrier).toBe("unknown");
     expect(result.package.trackingNumber).toBeUndefined();
+  });
+
+  it("blocks the same Telegram photo from registering the same package twice", async () => {
+    const holder = seedResident({
+      platformId: "100",
+      name: "Anna",
+      houseNumber: "12",
+    });
+
+    const {
+      registerPackage,
+      REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+    } = await loadLib();
+    const input = {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL" as const,
+      telegramFileUniqueId: "telegram-photo-unique-1",
+    };
+
+    await registerPackage(holder, input);
+
+    await expect(registerPackage(holder, input)).rejects.toMatchObject({
+      code: REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+      duplicate: {
+        reason: "telegram_file",
+        package: { recipientName: "Laura Struck" },
+      },
+    });
+    expect(packageStore.size).toBe(1);
+  });
+
+  it("normalizes tracking numbers before duplicate comparison", async () => {
+    const holder = seedResident({ platformId: "100" });
+    const {
+      registerPackage,
+      REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+    } = await loadLib();
+
+    await registerPackage(holder, {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL",
+      trackingNumber: "JD 00-123 456",
+      telegramFileUniqueId: "photo-a",
+    });
+
+    await expect(
+      registerPackage(holder, {
+        recipientName: "Laura Struck",
+        recipientHouseNumber: "69",
+        carrier: "DHL",
+        trackingNumber: "jd00123456",
+        telegramFileUniqueId: "photo-b",
+      }),
+    ).rejects.toMatchObject({
+      code: REGISTER_PACKAGE_POSSIBLE_DUPLICATE_ERROR_CODE,
+      duplicate: { reason: "tracking_number" },
+    });
+  });
+
+  it("detects an exact photo duplicate uploaded by a different holder on the same street", async () => {
+    const firstHolder = seedResident({
+      platformId: "100",
+      name: "Anna",
+      houseNumber: "12",
+    });
+    const secondHolder = seedResident({
+      platformId: "101",
+      name: "Beate",
+      houseNumber: "14",
+    });
+    const { registerPackage } = await loadLib();
+
+    await registerPackage(firstHolder, {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL",
+      telegramFileUniqueId: "same-forwarded-photo",
+    });
+
+    await expect(
+      registerPackage(secondHolder, {
+        recipientName: "Laura Struck",
+        recipientHouseNumber: "69",
+        carrier: "DHL",
+        telegramFileUniqueId: "same-forwarded-photo",
+      }),
+    ).rejects.toMatchObject({
+      duplicate: { reason: "telegram_file" },
+    });
+  });
+
+  it("atomically allows only one of two concurrent same-photo registrations", async () => {
+    const holder = seedResident({ platformId: "100" });
+    const { registerPackage } = await loadLib();
+    const input = {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL" as const,
+      telegramFileUniqueId: "concurrent-photo",
+    };
+
+    const results = await Promise.allSettled([
+      registerPackage(holder, input),
+      registerPackage(holder, input),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(packageStore.size).toBe(1);
+  });
+
+  it("prompts on a recent composite match but allows an explicit distinct-package override", async () => {
+    const holder = seedResident({ platformId: "100" });
+    const { registerPackage } = await loadLib();
+
+    await registerPackage(holder, {
+      recipientName: "Láura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL",
+      telegramFileUniqueId: "photo-first",
+    });
+
+    const secondInput = {
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "69",
+      carrier: "DHL" as const,
+      telegramFileUniqueId: "photo-second",
+    };
+    await expect(registerPackage(holder, secondInput)).rejects.toMatchObject({
+      duplicate: { reason: "recent_composite" },
+    });
+
+    await expect(
+      registerPackage(holder, secondInput, { allowDuplicate: true }),
+    ).resolves.toMatchObject({
+      package: { recipientName: "Laura Struck" },
+    });
+    expect(packageStore.size).toBe(2);
   });
 
   it("flips an open ReceptionRequest to 'fulfilled' when the package closes out a pending Flow 2 ask", async () => {
