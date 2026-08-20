@@ -561,14 +561,16 @@ async function buildDmPhotoShippingLabelState(
   }
 
   // known_telegram OR (unknown + null group chat id): Package row landed,
-  // no DM channel to drive — stay silent.
-  emitTrace("flow1", "silent", {
+  // but DropMate cannot reach the recipient privately.
+  emitTrace("flow1", "contact-required", {
     reason: resolutionKind,
     source: "dm-photo",
   });
   return {
-    kind: "dm-photo-flow1-silent",
+    kind: "dm-photo-flow1-contact-required",
     inbound,
+    recipientName: parsed.recipientName,
+    holderLanguage,
     reason: resolutionKind === "known_telegram" ? "known_telegram" : "unknown",
   };
 }

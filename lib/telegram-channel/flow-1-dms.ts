@@ -363,6 +363,70 @@ export function buildUnknownRecipientGroupQuestion(
   );
 }
 
+export type HolderPackageRecipientStatus =
+  | "registered"
+  | "known_telegram"
+  | "unknown";
+
+/**
+ * Immediate status feedback after a DM label has been saved. This is always
+ * sent to the uploader before any group announcement or recipient DM so a
+ * successful image submission never appears to disappear.
+ */
+const HOLDER_PACKAGE_STATUS_TEMPLATES: Readonly<
+  Record<
+    SupportedLanguage,
+    Record<
+      HolderPackageRecipientStatus,
+      (name: string, groupAsked: boolean) => string
+    >
+  >
+> = {
+  de: {
+    registered: (name) =>
+      `✅ Paket für ${name} registriert. ${name} ist bei DropMate registriert, daher kann ich die Abholdetails privat senden.`,
+    known_telegram: (name) =>
+      `✅ Paket für ${name} registriert. Ich kenne ${name} aus Telegram, aber die Person ist noch nicht bei DropMate registriert. Kontaktiere sie bitte direkt und bitte sie, /register zu verwenden.`,
+    unknown: (name, groupAsked) =>
+      `✅ Paket für ${name} registriert. ${name} ist nicht bei DropMate registriert — kontaktiere die Person bitte direkt.${groupAsked ? " Ich frage außerdem in der Gruppe, ob jemand sie kennt." : ""}`,
+  },
+  en: {
+    registered: (name) =>
+      `✅ Package for ${name} registered. ${name} is registered with DropMate, so I can send the pickup details privately.`,
+    known_telegram: (name) =>
+      `✅ Package for ${name} registered. I recognise ${name} from Telegram, but they are not registered with DropMate yet. Please contact them directly and ask them to use /register.`,
+    unknown: (name, groupAsked) =>
+      `✅ Package for ${name} registered. ${name} is not registered with DropMate — please contact them directly.${groupAsked ? " I’ll also ask the group if anyone knows them." : ""}`,
+  },
+  es: {
+    registered: (name) =>
+      `✅ Paquete para ${name} registrado. ${name} está registrado/a en DropMate, así que puedo enviarle los detalles de recogida por privado.`,
+    known_telegram: (name) =>
+      `✅ Paquete para ${name} registrado. Reconozco a ${name} de Telegram, pero aún no está registrado/a en DropMate. Contáctale directamente y pídele que use /register.`,
+    unknown: (name, groupAsked) =>
+      `✅ Paquete para ${name} registrado. ${name} no está registrado/a en DropMate — contáctale directamente.${groupAsked ? " También preguntaré en el grupo si alguien le conoce." : ""}`,
+  },
+  tr: {
+    registered: (name) =>
+      `✅ ${name} için paket kaydedildi. ${name} DropMate'e kayıtlı, bu yüzden teslim alma bilgilerini özel olarak gönderebilirim.`,
+    known_telegram: (name) =>
+      `✅ ${name} için paket kaydedildi. ${name} kişisini Telegram'dan tanıyorum, ancak henüz DropMate'e kayıtlı değil. Lütfen doğrudan iletişime geçip /register kullanmasını iste.`,
+    unknown: (name, groupAsked) =>
+      `✅ ${name} için paket kaydedildi. ${name} DropMate'e kayıtlı değil — lütfen doğrudan iletişime geç.${groupAsked ? " Ayrıca gruba bu kişiyi tanıyan olup olmadığını soracağım." : ""}`,
+  },
+};
+
+export function buildHolderPackageStatusDmText(args: {
+  readonly recipientName: string;
+  readonly language: string | null | undefined;
+  readonly status: HolderPackageRecipientStatus;
+  readonly groupAsked?: boolean;
+}): string {
+  return HOLDER_PACKAGE_STATUS_TEMPLATES[pickLanguage(args.language)][
+    args.status
+  ](args.recipientName, args.groupAsked ?? false);
+}
+
 /**
  * v2.1 #109 (Slice 3 of #105): discriminator for the
  * `[FLOW_1 CLARIFICATION]` synthetic the channel hands the agent when

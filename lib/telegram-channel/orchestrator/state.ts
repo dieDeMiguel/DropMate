@@ -115,12 +115,14 @@ export type State =
       readonly holderLanguage: string | null;
       readonly groupChatId: number;
     }
-  // Flow 1 success — silent. Either recipient is `known_telegram` (no DM
-  // channel to a non-Resident) or recipient is `unknown` with no group
-  // chat id resolved. Package row landed; cron sweep ages it out.
+  // Flow 1 success — the package row landed, but the recipient cannot receive
+  // a DropMate DM. Tell the holder to contact them directly; known Telegram
+  // users are also asked to /register.
   | {
-      readonly kind: "dm-photo-flow1-silent";
+      readonly kind: "dm-photo-flow1-contact-required";
       readonly inbound: TelegramInboundMessage;
+      readonly recipientName: string;
+      readonly holderLanguage: string | null;
       readonly reason: "known_telegram" | "unknown";
     }
   // Flow 1 rejected — registerPackage threw HOLDER_NOT_REGISTERED. Sends

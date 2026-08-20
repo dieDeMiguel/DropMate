@@ -1008,11 +1008,17 @@ describe("processInboundTelegramUpdate", () => {
         // streetGroupChatId resolved for the holder's street.
         expect(streetGroupChatId).toHaveBeenCalledWith("Methfesselstraße");
 
-        // Two sendDirectMessage calls: group ack + recipient DM.
-        expect(sendDirectMessage).toHaveBeenCalledTimes(2);
+        // Three sends: immediate holder feedback, group ack, recipient DM.
+        expect(sendDirectMessage).toHaveBeenCalledTimes(3);
+
+        const [holderChatId, holderText] = sendDirectMessage.mock.calls[0]!;
+        expect(holderChatId).toBe(42);
+        expect(holderText).toContain("Marlene Hartmann");
+        expect(holderText).toMatch(/registriert/i);
+        expect(holderText).toMatch(/Abholdetails privat/i);
 
         const [groupChatId, groupText, , groupKeyboard] =
-          sendDirectMessage.mock.calls[0]!;
+          sendDirectMessage.mock.calls[1]!;
         // Group ack lands on the STREET group chat, NOT the holder's
         // DM chat.
         expect(groupChatId).toBe(-100123);
@@ -1022,7 +1028,7 @@ describe("processInboundTelegramUpdate", () => {
         expect(groupKeyboard).toBeUndefined();
 
         const [recipientChatId, recipientText, , recipientKeyboard] =
-          sendDirectMessage.mock.calls[1]!;
+          sendDirectMessage.mock.calls[2]!;
         expect(recipientChatId).toBe(200);
         expect(recipientText).toContain("Hi Marlene Hartmann");
         // Recipient DM carries the [Abgeholt] keyboard.
@@ -1061,7 +1067,7 @@ describe("processInboundTelegramUpdate", () => {
         expect(registerPackage.mock.calls[0]![1]).toMatchObject({
           recipientHouseNumber: "90",
         });
-        expect(sendDirectMessage).toHaveBeenCalledTimes(2);
+        expect(sendDirectMessage).toHaveBeenCalledTimes(3);
       });
 
       it("medium-conf + recipient resolves to a Resident → registers", async () => {
@@ -1236,9 +1242,16 @@ describe("processInboundTelegramUpdate", () => {
         );
 
         expect(registerPackage).toHaveBeenCalledTimes(1);
-        // Single DM: the group question to the resolved group chat.
-        expect(sendDirectMessage).toHaveBeenCalledTimes(1);
-        const [groupChatId, groupText] = sendDirectMessage.mock.calls[0]!;
+        // Holder gets immediate status feedback before the group question.
+        expect(sendDirectMessage).toHaveBeenCalledTimes(2);
+        const [holderChatId, holderText] = sendDirectMessage.mock.calls[0]!;
+        expect(holderChatId).toBe(42);
+        expect(holderText).toContain("Anna Unbekannt");
+        expect(holderText).toMatch(/nicht.*registriert/i);
+        expect(holderText).toMatch(/direkt/i);
+        expect(holderText).toMatch(/Gruppe/i);
+
+        const [groupChatId, groupText] = sendDirectMessage.mock.calls[1]!;
         expect(groupChatId).toBe(-100123);
         expect(groupText).toContain("Anna Unbekannt");
         expect(groupText).toContain("kennt jemand");
@@ -1310,7 +1323,8 @@ describe("processInboundTelegramUpdate", () => {
         const [holderChatId, holderText] = sendDirectMessage.mock.calls[0]!;
         // Holder confirmation goes to the holder's DM (platformId=42).
         expect(holderChatId).toBe(42);
-        expect(holderText).toMatch(/Paket für Marlene Hartmann erkannt/);
+        expect(holderText).toMatch(/Paket für Marlene Hartmann registriert/);
+        expect(holderText).toMatch(/bei DropMate registriert/);
         // Recipient DM still fires unchanged.
         const [recipientChatId] = sendDirectMessage.mock.calls[1]!;
         expect(recipientChatId).toBe(200);
@@ -1349,10 +1363,72 @@ describe("processInboundTelegramUpdate", () => {
         );
 
         expect(streetGroupChatId).toHaveBeenCalledTimes(1);
-        // Only the recipient DM lands; the group ack is skipped.
+        // Holder feedback + recipient DM land; the group ack is skipped.
+        expect(sendDirectMessage).toHaveBeenCalledTimes(2);
+        expect(sendDirectMessage.mock.calls[0]![0]).toBe(42);
+        expect(sendDirectMessage.mock.calls[1]![0]).toBe(200);
+      });
+
+      it("known Telegram recipient who is not registered → tells holder to contact them and ask them to /register", async () => {
+        const { deps, registerPackage, sendDirectMessage } = buildDeps({
+          registeredResident: dmRegisteredResident("en"),
+          parsedPackagePhoto: {
+            kind: "shipping_label",
+            carrier: "DHL",
+            recipientName: "Taylor Example",
+            recipientHouseNumber: "7",
+            confidence: "high",
+            reason: "clear label",
+          },
+          registerPackageResult: {
+            package: {
+              id: "pkg_known_telegram",
+              streetId: "Methfesselstraße",
+              recipientResidentId: null,
+              recipientName: "Taylor Example",
+              recipientHouseNumber: "7",
+              holderResidentId: "patricia",
+              carrier: "DHL",
+              status: "held",
+              receivedAt: Date.now(),
+              pickedUpAt: null,
+              reminded: false,
+            } satisfies Package,
+            holder: {
+              id: "patricia",
+              platformId: "42",
+              name: "Patricia Höfer",
+              houseNumber: "90",
+              floor: null,
+              buzzerName: null,
+              language: "en",
+            },
+            recipientResolution: {
+              kind: "known_telegram",
+              telegram: {
+                userId: 700,
+                firstName: "Taylor",
+                lastName: "Example",
+                username: null,
+              },
+            },
+            receptionRequestFulfilled: null,
+          },
+        });
+
+        await processInboundTelegramUpdate(
+          makeRequest(dmPhotoUpdate({ fromUserId: 42, languageCode: "en" })),
+          deps,
+        );
+
+        expect(registerPackage).toHaveBeenCalledTimes(1);
         expect(sendDirectMessage).toHaveBeenCalledTimes(1);
-        const [chatId] = sendDirectMessage.mock.calls[0]!;
-        expect(chatId).toBe(200);
+        const [chatId, text] = sendDirectMessage.mock.calls[0]!;
+        expect(chatId).toBe(42);
+        expect(text).toContain("Taylor Example");
+        expect(text).toMatch(/not registered with DropMate/i);
+        expect(text).toMatch(/contact them directly/i);
+        expect(text).toContain("/register");
       });
     });
 

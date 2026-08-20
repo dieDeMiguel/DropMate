@@ -11,6 +11,7 @@ import {
   buildGroupAckText,
   buildGroupLabelPrivacyNudge,
   buildHolderConfirmationDmText,
+  buildHolderPackageStatusDmText,
   buildHolderNotRegisteredNudge,
   buildPickupKeyboard,
   buildRecipientDmText,
@@ -546,6 +547,66 @@ describe("flow-1-dms", () => {
         language: "de",
       });
       expect(text).not.toMatch(/Klingel|Stock|Erdgeschoss/);
+    });
+  });
+
+  describe("buildHolderPackageStatusDmText", () => {
+    it("confirms that a registered recipient can receive private pickup details", () => {
+      const text = buildHolderPackageStatusDmText({
+        recipientName: "Marlene Hartmann",
+        language: "en",
+        status: "registered",
+      });
+      expect(text).toContain("Package for Marlene Hartmann registered");
+      expect(text).toContain("registered with DropMate");
+      expect(text).toContain("send the pickup details privately");
+    });
+
+    it("tells the holder to contact an unknown recipient and reports the group question", () => {
+      const text = buildHolderPackageStatusDmText({
+        recipientName: "Laura Struck",
+        language: "en",
+        status: "unknown",
+        groupAsked: true,
+      });
+      expect(text).toContain("not registered with DropMate");
+      expect(text).toContain("contact them directly");
+      expect(text).toContain("ask the group");
+    });
+
+    it("distinguishes a known Telegram user who still needs to register", () => {
+      const text = buildHolderPackageStatusDmText({
+        recipientName: "Taylor Example",
+        language: "en",
+        status: "known_telegram",
+      });
+      expect(text).toContain("recognise Taylor Example from Telegram");
+      expect(text).toContain("not registered with DropMate yet");
+      expect(text).toContain("/register");
+    });
+
+    it("localises to German, Spanish, and Turkish", () => {
+      expect(
+        buildHolderPackageStatusDmText({
+          recipientName: "Foo",
+          language: "de",
+          status: "unknown",
+        }),
+      ).toMatch(/nicht bei DropMate registriert/);
+      expect(
+        buildHolderPackageStatusDmText({
+          recipientName: "Foo",
+          language: "es",
+          status: "registered",
+        }),
+      ).toMatch(/registrado\/a en DropMate/);
+      expect(
+        buildHolderPackageStatusDmText({
+          recipientName: "Foo",
+          language: "tr",
+          status: "known_telegram",
+        }),
+      ).toMatch(/henüz DropMate'e kayıtlı değil/);
     });
   });
 

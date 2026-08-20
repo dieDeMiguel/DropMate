@@ -16,6 +16,7 @@ import {
   buildGroupAckText,
   buildGroupLabelPrivacyNudge,
   buildHolderConfirmationDmText,
+  buildHolderPackageStatusDmText,
   buildHolderNotRegisteredNudge,
   buildPickupKeyboard,
   buildRecipientDmText,
@@ -167,8 +168,8 @@ export function match(state: State): { state: State; actions: Action[] } {
     case "dm-photo-flow1-unknown":
       return { state, actions: dmPhotoFlow1UnknownActions(state) };
 
-    case "dm-photo-flow1-silent":
-      return { state, actions: [] };
+    case "dm-photo-flow1-contact-required":
+      return { state, actions: dmPhotoFlow1ContactRequiredActions(state) };
 
     case "dm-photo-flow1-holder-not-registered":
       return { state, actions: dmPhotoFlow1HolderNotRegisteredActions(state) };
@@ -529,35 +530,24 @@ function dmPhotoFlow1ResidentActions(
     ];
   }
   const recipientResident = result.recipientResolution.resident;
-  const actions: Action[] = [];
+  const actions: Action[] = [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildHolderPackageStatusDmText({
+        recipientName: recipientResident.name,
+        language: result.holder.language,
+        status: "registered",
+      }),
+      {
+        traceStage: "dm",
+        traceExtras: { kind: "flow1-holder-status", status: "registered" },
+      },
+    ),
+  ];
 
   if (result.receptionRequestFulfilled !== null) {
-    // v2.1 #116: registration LINKS a Flow 2 RR — DM the holder a private
-    // confirmation in place of the group ack. The original Flow 2 group
-    // post is the announcement.
-    const holderChatId = Number(result.holder.platformId);
-    if (Number.isFinite(holderChatId)) {
-      actions.push(
-        Action.sendDirectMessage(
-          holderChatId,
-          buildHolderConfirmationDmText({
-            recipientName: recipientResident.name,
-            language: result.holder.language,
-          }),
-          {
-            traceStage: "dm",
-            traceExtras: { kind: "flow1-holder-confirmation" },
-          },
-        ),
-      );
-    } else {
-      actions.push(
-        Action.logError(
-          "[flow1] holder.platformId is not a finite number — skipping holder confirmation DM",
-          { platformId: result.holder.platformId, source: "photo" },
-        ),
-      );
-    }
+    // The original Flow 2 group post is already the announcement. The holder
+    // status above replaces a new group ack on this branch.
   } else if (groupChatId !== null) {
     actions.push(
       Action.sendDirectMessage(
@@ -622,6 +612,19 @@ function dmPhotoFlow1UnknownActions(
 ): Action[] {
   return [
     Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildHolderPackageStatusDmText({
+        recipientName: state.recipientName,
+        language: state.holderLanguage,
+        status: "unknown",
+        groupAsked: true,
+      }),
+      {
+        traceStage: "dm",
+        traceExtras: { kind: "flow1-holder-status", status: "unknown" },
+      },
+    ),
+    Action.sendDirectMessage(
       state.groupChatId,
       buildUnknownRecipientGroupQuestion(
         state.recipientName,
@@ -630,6 +633,25 @@ function dmPhotoFlow1UnknownActions(
       {
         traceStage: "dm",
         traceExtras: { kind: "flow1-unknown-recipient" },
+      },
+    ),
+  ];
+}
+
+function dmPhotoFlow1ContactRequiredActions(
+  state: Extract<State, { kind: "dm-photo-flow1-contact-required" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildHolderPackageStatusDmText({
+        recipientName: state.recipientName,
+        language: state.holderLanguage,
+        status: state.reason,
+      }),
+      {
+        traceStage: "dm",
+        traceExtras: { kind: "flow1-holder-status", status: state.reason },
       },
     ),
   ];
