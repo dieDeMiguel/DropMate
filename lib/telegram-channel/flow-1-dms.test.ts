@@ -7,9 +7,17 @@ import {
   buildDmTextPickupNoOpenPackagesText,
   buildDmTextPickupRetryText,
   buildDmTextPickupWaitingOnVolunteerText,
+  buildDmTextHandoverConfirmedText,
+  buildDmTextHandoverMultipleText,
+  buildDmTextHandoverNoOpenText,
+  buildDmTextHandoverTooManyText,
   buildFlow1ClarificationSynthetic,
   buildGroupAckText,
   buildGroupLabelPrivacyNudge,
+  buildHandoverDisambiguationKeyboard,
+  buildHandoverKeyboard,
+  buildHolderReminderDmText,
+  HANDOVER_CHOICE_LIMIT,
   buildHolderConfirmationDmText,
   buildHolderPackageStatusDmText,
   buildHolderNotRegisteredNudge,
@@ -632,6 +640,157 @@ describe("flow-1-dms", () => {
     it("returns false on empty / absent caption", () => {
       expect(captionLooksLikeMultiRecipient(undefined)).toBe(false);
       expect(captionLooksLikeMultiRecipient("")).toBe(false);
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Holder-side handover surface. Exists because a package whose
+  // recipient never registered has `recipientResidentId: null` and so
+  // can never be closed by the recipient route — the 48h cron kept
+  // re-firing at the holder with no way to answer.
+  // -------------------------------------------------------------------
+
+  describe("buildHandoverKeyboard", () => {
+    it("emits a single confirm_handover button carrying the package id", () => {
+      const kb = buildHandoverKeyboard("pkg_42", "de");
+      expect(kb.inline_keyboard).toHaveLength(1);
+      expect(kb.inline_keyboard[0]).toHaveLength(1);
+      expect(kb.inline_keyboard[0]![0]!.callback_data).toBe(
+        "confirm_handover:pkg_42",
+      );
+      expect(kb.inline_keyboard[0]![0]!.text).toBe("Übergeben");
+    });
+
+    it("localises the label to en/es/tr and falls back to German", () => {
+      expect(buildHandoverKeyboard("p", "en").inline_keyboard[0]![0]!.text).toBe(
+        "Handed over",
+      );
+      expect(buildHandoverKeyboard("p", "es").inline_keyboard[0]![0]!.text).toBe(
+        "Entregado",
+      );
+      expect(buildHandoverKeyboard("p", "tr").inline_keyboard[0]![0]!.text).toBe(
+        "Teslim ettim",
+      );
+      expect(buildHandoverKeyboard("p", "ja").inline_keyboard[0]![0]!.text).toBe(
+        "Übergeben",
+      );
+      expect(buildHandoverKeyboard("p", null).inline_keyboard[0]![0]!.text).toBe(
+        "Übergeben",
+      );
+      expect(buildHandoverKeyboard("p").inline_keyboard[0]![0]!.text).toBe(
+        "Übergeben",
+      );
+    });
+
+    it("stays inside Telegram's 64-byte callback_data cap for a realistic id", () => {
+      const data = buildHandoverKeyboard("pkg_m1x8f2k9_a7b3c1")
+        .inline_keyboard[0]![0]!.callback_data;
+      expect(Buffer.byteLength(data!, "utf8")).toBeLessThanOrEqual(64);
+    });
+  });
+
+  describe("buildHandoverDisambiguationKeyboard", () => {
+    const choices = [
+      { id: "pkg_1", recipientName: "Laura Struck", recipientHouseNumber: "9" },
+      { id: "pkg_2", recipientName: "Jonas Weber", recipientHouseNumber: "12" },
+    ];
+
+    it("renders one row per package, each naming the recipient", () => {
+      const kb = buildHandoverDisambiguationKeyboard(choices);
+      expect(kb.inline_keyboard).toHaveLength(2);
+      expect(kb.inline_keyboard[0]![0]!.text).toBe("Laura Struck (Hs.9)");
+      expect(kb.inline_keyboard[0]![0]!.callback_data).toBe(
+        "confirm_handover:pkg_1",
+      );
+      expect(kb.inline_keyboard[1]![0]!.callback_data).toBe(
+        "confirm_handover:pkg_2",
+      );
+    });
+
+    it("caps rows at HANDOVER_CHOICE_LIMIT", () => {
+      const many = Array.from({ length: HANDOVER_CHOICE_LIMIT + 4 }, (_, i) => ({
+        id: `pkg_${i}`,
+        recipientName: `Person ${i}`,
+        recipientHouseNumber: "1",
+      }));
+      expect(
+        buildHandoverDisambiguationKeyboard(many).inline_keyboard,
+      ).toHaveLength(HANDOVER_CHOICE_LIMIT);
+    });
+
+    it("returns an empty keyboard for no choices rather than throwing", () => {
+      expect(buildHandoverDisambiguationKeyboard([]).inline_keyboard).toEqual(
+        [],
+      );
+    });
+  });
+
+  describe("buildHolderReminderDmText", () => {
+    const base = {
+      carrier: "DHL",
+      recipientName: "Laura Struck",
+      recipientHouseNumber: "9",
+    };
+
+    it("names the carrier, recipient and house in all four languages", () => {
+      for (const language of ["de", "en", "es", "tr"] as const) {
+        const text = buildHolderReminderDmText({ ...base, language });
+        expect(text).toContain("DHL");
+        expect(text).toContain("Laura Struck");
+        expect(text).toContain("9");
+      }
+    });
+
+    it("drops the carrier word when the carrier is unknown", () => {
+      const text = buildHolderReminderDmText({
+        ...base,
+        carrier: "unknown",
+        language: "en",
+      });
+      expect(text).not.toMatch(/unknown/i);
+      expect(text).toContain("a package");
+    });
+
+    it("falls back to German for an unsupported language", () => {
+      expect(buildHolderReminderDmText({ ...base, language: "ja" })).toBe(
+        buildHolderReminderDmText({ ...base, language: "de" }),
+      );
+    });
+  });
+
+  describe("handover DM copy", () => {
+    const builders = [
+      buildDmTextHandoverConfirmedText,
+      buildDmTextHandoverNoOpenText,
+      buildDmTextHandoverMultipleText,
+      buildDmTextHandoverTooManyText,
+    ];
+
+    it("returns distinct non-empty copy for every language", () => {
+      for (const build of builders) {
+        const seen = new Set<string>();
+        for (const language of ["de", "en", "es", "tr"] as const) {
+          const text = build(language);
+          expect(text.length).toBeGreaterThan(0);
+          seen.add(text);
+        }
+        // Four languages must not collapse to one string — a copy-paste
+        // slip in the table would otherwise pass silently.
+        expect(seen.size).toBe(4);
+      }
+    });
+
+    it("falls back to German for unknown / absent languages", () => {
+      for (const build of builders) {
+        expect(build("ja")).toBe(build("de"));
+        expect(build(null)).toBe(build("de"));
+        expect(build(undefined)).toBe(build("de"));
+      }
+    });
+
+    it("promises the reminders stop, which is the point of the button", () => {
+      expect(buildDmTextHandoverConfirmedText("de")).toMatch(/Erinnerungen/i);
+      expect(buildDmTextHandoverConfirmedText("en")).toMatch(/reminders/i);
     });
   });
 });

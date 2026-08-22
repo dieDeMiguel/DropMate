@@ -290,7 +290,8 @@ call any tools.
   #106 and the Flow 1 `confirm_pickup` tool was removed in #108 —
   the channel now owns both Flow 1 writes (registration on group
   text/photo, pickup confirmation on `[Abgeholt]` taps).
-- Cron-only tools (`scan_due_reminders`, `mark_package_reminded`,
+- Cron-only tools (`scan_due_reminders`, `send_holder_reminder`,
+  `mark_package_reminded`,
   `scan_due_escalations`, `mark_package_expired`,
   `scan_due_unanswered_requests`, `scan_due_unfulfilled_requests`,
   `mark_reception_request_expired`) exist so the `reminder_48h`,

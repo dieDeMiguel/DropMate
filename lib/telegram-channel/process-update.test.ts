@@ -92,7 +92,9 @@ interface BuiltDeps {
   registerPackage: ReturnType<typeof vi.fn>;
   resolveRecipient: ReturnType<typeof vi.fn>;
   confirmPickup: ReturnType<typeof vi.fn>;
+  confirmHandover: ReturnType<typeof vi.fn>;
   listOpenPackagesForRecipient: ReturnType<typeof vi.fn>;
+  listOpenPackagesForHolder: ReturnType<typeof vi.fn>;
   listMatchedReceptionRequestsForRequester: ReturnType<typeof vi.fn>;
   listMatchedReceptionRequestsForVolunteer: ReturnType<typeof vi.fn>;
   getResidentByPlatformId: ReturnType<typeof vi.fn>;
@@ -130,6 +132,10 @@ function buildDeps(overrides: {
   resolveRecipientError?: Error;
   confirmPickupResult?: ConfirmPickupResult;
   confirmPickupError?: Error;
+  confirmHandoverResult?: ConfirmPickupResult;
+  confirmHandoverError?: Error;
+  openPackagesForHolder?: readonly Package[];
+  openPackagesForHolderError?: Error;
   openPackagesForRecipient?: readonly Package[];
   openPackagesForRecipientError?: Error;
   matchedReceptionRequestsForRequester?: readonly ReceptionRequest[];
@@ -318,6 +324,23 @@ function buildDeps(overrides: {
         .mockResolvedValue(
           overrides.confirmPickupResult ?? defaultConfirmPickupResult,
         );
+  // Holder-side close. Defaults to the same package flipped by the
+  // holder rather than the recipient, so `closedBy` is the only
+  // difference a test has to reason about.
+  const defaultConfirmHandoverResult: ConfirmPickupResult = {
+    ...defaultConfirmPickupResult,
+    package: { ...defaultConfirmPickupResult.package, closedBy: "holder" },
+  };
+  const confirmHandover = overrides.confirmHandoverError
+    ? vi.fn().mockRejectedValue(overrides.confirmHandoverError)
+    : vi
+        .fn()
+        .mockResolvedValue(
+          overrides.confirmHandoverResult ?? defaultConfirmHandoverResult,
+        );
+  const listOpenPackagesForHolder = overrides.openPackagesForHolderError
+    ? vi.fn().mockRejectedValue(overrides.openPackagesForHolderError)
+    : vi.fn().mockResolvedValue(overrides.openPackagesForHolder ?? []);
   // v2.1 #110: default to "no open packages" so the existing 30+ DM
   // text cases that don't exercise pickup-confirmation routing aren't
   // touched. Tests that exercise the pickup-DM-text path override
@@ -480,7 +503,9 @@ function buildDeps(overrides: {
     registerPackage,
     resolveRecipient,
     confirmPickup,
+    confirmHandover,
     listOpenPackagesForRecipient,
+    listOpenPackagesForHolder,
     listMatchedReceptionRequestsForRequester,
     listMatchedReceptionRequestsForVolunteer,
     getResidentByPlatformId,
@@ -511,7 +536,9 @@ function buildDeps(overrides: {
       registerPackage,
       resolveRecipient,
       confirmPickup,
+      confirmHandover,
       listOpenPackagesForRecipient,
+      listOpenPackagesForHolder,
       listMatchedReceptionRequestsForRequester,
       listMatchedReceptionRequestsForVolunteer,
       getResidentByPlatformId,

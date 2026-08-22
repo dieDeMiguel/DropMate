@@ -48,7 +48,7 @@ import {
   registerPackage,
   resolveRecipient,
 } from "../package.js";
-import { confirmPickup } from "../pickup.js";
+import { confirmHandover, confirmPickup } from "../pickup.js";
 import { registerResident } from "../registration.js";
 import {
   getResident,
@@ -316,6 +316,8 @@ export function telegramChannel(config: TelegramChannelConfig) {
               resolveRecipient(recipientName, recipientHouseNumber),
             confirmPickup: (caller, packageId) =>
               confirmPickup(caller, packageId),
+            confirmHandover: (caller, packageId) =>
+              confirmHandover(caller, packageId),
             listOpenPackagesForRecipient: async (caller) => {
               // v2.1 #110: scope to the caller's own street and filter
               // by `recipientResidentId === caller.id`. Held-only because
@@ -323,6 +325,16 @@ export function telegramChannel(config: TelegramChannelConfig) {
               // would surface a stale match.
               const held = await listHeldPackagesForStreet(caller.street);
               return held.filter((pkg) => pkg.recipientResidentId === caller.id);
+            },
+            listOpenPackagesForHolder: async (caller) => {
+              // Mirror of the recipient lookup above, filtered on the
+              // holder field instead. Held-only by construction —
+              // `listHeldPackagesForStreet` never returns `picked_up`,
+              // which is exactly the set a holder can still close.
+              const held = await listHeldPackagesForStreet(caller.street);
+              return held
+                .filter((pkg) => pkg.holderResidentId === caller.id)
+                .sort((a, b) => a.receivedAt - b.receivedAt);
             },
             listMatchedReceptionRequestsForRequester: async (caller) => {
               // v2.1 #122: scope to the caller's own street + filter to

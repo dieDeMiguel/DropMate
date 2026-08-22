@@ -156,7 +156,14 @@ export interface ProcessUpdateDeps {
     caller: Resident,
     packageId: string,
   ) => Promise<ConfirmPickupResult>;
+  readonly confirmHandover: (
+    caller: Resident,
+    packageId: string,
+  ) => Promise<ConfirmPickupResult>;
   readonly listOpenPackagesForRecipient: (
+    caller: Resident,
+  ) => Promise<readonly Package[]>;
+  readonly listOpenPackagesForHolder: (
     caller: Resident,
   ) => Promise<readonly Package[]>;
   readonly listMatchedReceptionRequestsForRequester: (

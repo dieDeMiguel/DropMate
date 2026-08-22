@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildFlow2AckDm, buildVlc3PathDm } from "./flow-2-dms.js";
+import {
+  buildFlow2AckDm,
+  buildVlc3PathDm,
+  buildVlcTextRecoveryDm,
+} from "./flow-2-dms.js";
 
 describe("buildFlow2AckDm (#100)", () => {
   it("renders the German ack for 'de'", () => {
@@ -133,5 +137,47 @@ describe("buildVlc3PathDm (#128 — 3-path recovery for unknown DM photo)", () =
       ).toBeGreaterThanOrEqual(3);
       expect(dm).toContain("/receive");
     }
+  });
+});
+
+describe("buildVlcTextRecoveryDm (text-path twin of the 3-path VLC copy)", () => {
+  it("never calls the input a photo — the whole reason this variant exists", () => {
+    // The live 2026-08-22 trace: a holder typed "She picked it up" and
+    // got "I couldn't classify that photo confidently" back. No photo
+    // was involved, and that one wrong noun is what made the bot look
+    // broken.
+    expect(buildVlcTextRecoveryDm("de")).not.toMatch(/das Foto nicht/i);
+    expect(buildVlcTextRecoveryDm("en")).not.toMatch(/that photo/i);
+    expect(buildVlcTextRecoveryDm("es")).not.toMatch(/la foto con/i);
+    expect(buildVlcTextRecoveryDm("tr")).not.toMatch(/Fotoğrafı net/i);
+  });
+
+  it("differs from the photo-path copy in every language", () => {
+    for (const language of ["de", "en", "es", "tr"]) {
+      expect(buildVlcTextRecoveryDm(language)).not.toBe(
+        buildVlc3PathDm(language),
+      );
+    }
+  });
+
+  it("keeps all three recovery paths plus the /register hint", () => {
+    for (const language of ["de", "en", "es", "tr"]) {
+      const dm = buildVlcTextRecoveryDm(language);
+      const bulletCount = (dm.match(/\n[•\-]/g) ?? []).length;
+      expect(
+        bulletCount,
+        `language=${language} must list 3 paths via bullets`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(dm).toContain("/receive");
+      expect(dm).toContain("/register");
+    }
+  });
+
+  it("normalises BCP-47 and falls back to German", () => {
+    expect(buildVlcTextRecoveryDm("es-MX")).toBe(buildVlcTextRecoveryDm("es"));
+    expect(buildVlcTextRecoveryDm("ja")).toBe(buildVlcTextRecoveryDm("de"));
+    expect(buildVlcTextRecoveryDm(null)).toBe(buildVlcTextRecoveryDm("de"));
+    expect(buildVlcTextRecoveryDm(undefined)).toBe(buildVlcTextRecoveryDm("de"));
+    expect(buildVlcTextRecoveryDm("")).toBe(buildVlcTextRecoveryDm("de"));
   });
 });

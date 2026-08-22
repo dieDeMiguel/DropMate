@@ -639,3 +639,179 @@ export function captionLooksLikeMultiRecipient(
     /[A-ZÄÖÜ][\p{L}-]+(?:\s+[A-ZÄÖÜ][\p{L}-]+)?\s+(?:und|and|y|ve)\s+[A-ZÄÖÜ][\p{L}-]+|[A-ZÄÖÜ][\p{L}-]+\s*,\s*[A-ZÄÖÜ][\p{L}-]+/u;
   return re.test(caption);
 }
+
+// ---------------------------------------------------------------------------
+// Holder-side handover — the counterpart to the `[Abgeholt]` surface above.
+//
+// `confirmPickup` authorises on `recipientResidentId`, which is `null` for
+// every package addressed to someone who never registered. Those packages
+// could not be closed by anyone, so the 48h reminder chased the holder
+// indefinitely. These templates give the holder the exit: a `[Übergeben]`
+// button on the reminder itself, plus copy for the DM-text equivalent.
+// ---------------------------------------------------------------------------
+
+/**
+ * Single-button `[Übergeben]` keyboard, `callback_data:
+ * confirm_handover:<package.id>`. Lands on the 48h reminder DM and on
+ * the per-package disambiguation rows below.
+ */
+const HANDOVER_BUTTON_LABEL: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Übergeben",
+  en: "Handed over",
+  es: "Entregado",
+  tr: "Teslim ettim",
+};
+
+export function buildHandoverKeyboard(
+  packageId: string,
+  raw?: string | null,
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: HANDOVER_BUTTON_LABEL[pickLanguage(raw)],
+          callback_data: `confirm_handover:${packageId}`,
+        },
+      ],
+    ],
+  };
+}
+
+/**
+ * Minimal package shape the disambiguation keyboard needs. Deliberately
+ * narrower than `Package` so tests can build one inline.
+ */
+export interface HandoverChoice {
+  readonly id: string;
+  readonly recipientName: string;
+  readonly recipientHouseNumber: string;
+}
+
+/**
+ * One row per held package so a holder with several can close the right
+ * one in a single tap. The pickup equivalent
+ * (`buildDmTextPickupMultiplePackagesText`) instead points the user back
+ * at earlier DMs, which is a dead end on the holder side — the holder
+ * never received a per-package DM to scroll back to.
+ *
+ * Telegram caps `callback_data` at 64 bytes; `confirm_handover:` (17) plus
+ * a `pkg_<ts36>_<rand6>` id (~20) leaves ample headroom. Rows are capped
+ * at 8 to keep the keyboard tappable — beyond that the holder is told to
+ * name the recipient instead.
+ */
+export const HANDOVER_CHOICE_LIMIT = 8;
+
+export function buildHandoverDisambiguationKeyboard(
+  choices: readonly HandoverChoice[],
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: choices.slice(0, HANDOVER_CHOICE_LIMIT).map((choice) => [
+      {
+        text: `${choice.recipientName} (Hs.${choice.recipientHouseNumber})`,
+        callback_data: `confirm_handover:${choice.id}`,
+      },
+    ]),
+  };
+}
+
+/**
+ * Body of the 48h holder reminder. Composed here rather than by the
+ * schedule's model: the reminder is the surface that malfunctioned in
+ * prod, and a deterministic string is one less thing the model can
+ * improvise. `carrier: "unknown"` drops the carrier word instead of
+ * rendering "unknown package".
+ */
+const HOLDER_REMINDER_TEMPLATES: Readonly<
+  Record<SupportedLanguage, (parcel: string, name: string, house: string) => string>
+> = {
+  de: (parcel, name, house) =>
+    `Kleine Erinnerung: Du hast noch ${parcel} für ${name} (Hs.${house}). Schon übergeben? Dann tippe unten — dann höre ich mit den Erinnerungen auf.`,
+  en: (parcel, name, house) =>
+    `Quick reminder: you still have ${parcel} for ${name} (Hs.${house}). Already handed it over? Tap below and I'll stop reminding you.`,
+  es: (parcel, name, house) =>
+    `Recordatorio: todavía tienes ${parcel} para ${name} (Hs.${house}). ¿Ya lo entregaste? Toca abajo y dejo de recordártelo.`,
+  tr: (parcel, name, house) =>
+    `Küçük bir hatırlatma: ${name} için hâlâ ${parcel} var (Hs.${house}). Teslim ettin mi? Aşağıya dokun, hatırlatmayı keseyim.`,
+};
+
+const PARCEL_PHRASE: Readonly<
+  Record<SupportedLanguage, (carrier: string | null) => string>
+> = {
+  de: (c) => (c ? `ein ${c}-Paket` : "ein Paket"),
+  en: (c) => (c ? `a ${c} package` : "a package"),
+  es: (c) => (c ? `un paquete de ${c}` : "un paquete"),
+  tr: (c) => (c ? `bir ${c} kargosu` : "bir kargo"),
+};
+
+export function buildHolderReminderDmText(args: {
+  readonly carrier: string;
+  readonly recipientName: string;
+  readonly recipientHouseNumber: string;
+  readonly language: string | null | undefined;
+}): string {
+  const lang = pickLanguage(args.language);
+  const carrier =
+    args.carrier && args.carrier !== "unknown" ? args.carrier : null;
+  return HOLDER_REMINDER_TEMPLATES[lang](
+    PARCEL_PHRASE[lang](carrier),
+    args.recipientName,
+    args.recipientHouseNumber,
+  );
+}
+
+const DM_TEXT_HANDOVER_CONFIRMED: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Danke — als übergeben notiert. Keine weiteren Erinnerungen dazu.",
+  en: "Thanks — marked as handed over. No more reminders about it.",
+  es: "Gracias — anotado como entregado. No te lo recuerdo más.",
+  tr: "Teşekkürler — teslim edildi olarak not aldım. Artık hatırlatmayacağım.",
+};
+
+export function buildDmTextHandoverConfirmedText(
+  raw: string | null | undefined,
+): string {
+  return DM_TEXT_HANDOVER_CONFIRMED[pickLanguage(raw)];
+}
+
+const DM_TEXT_HANDOVER_NO_OPEN: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Du hältst aktuell kein Paket für jemanden — es gibt nichts zu schließen.",
+  en: "You're not holding a package for anyone right now — nothing to close.",
+  es: "Ahora mismo no guardas ningún paquete de nadie — no hay nada que cerrar.",
+  tr: "Şu anda kimse için paket tutmuyorsun — kapatılacak bir şey yok.",
+};
+
+export function buildDmTextHandoverNoOpenText(
+  raw: string | null | undefined,
+): string {
+  return DM_TEXT_HANDOVER_NO_OPEN[pickLanguage(raw)];
+}
+
+const DM_TEXT_HANDOVER_MULTIPLE: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Welches Paket hast du übergeben?",
+  en: "Which package did you hand over?",
+  es: "¿Qué paquete entregaste?",
+  tr: "Hangi paketi teslim ettin?",
+};
+
+export function buildDmTextHandoverMultipleText(
+  raw: string | null | undefined,
+): string {
+  return DM_TEXT_HANDOVER_MULTIPLE[pickLanguage(raw)];
+}
+
+/**
+ * Shown when the holder is holding more packages than the keyboard can
+ * carry. Rare enough that a name prompt beats paginating.
+ */
+const DM_TEXT_HANDOVER_TOO_MANY: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Du hältst gerade viele Pakete. Schreib mir den Namen der Person, der du es übergeben hast.",
+  en: "You're holding a lot of packages right now. Tell me the name of the person you handed it to.",
+  es: "Ahora mismo guardas muchos paquetes. Dime el nombre de la persona a la que se lo entregaste.",
+  tr: "Şu anda çok fazla paket tutuyorsun. Kime teslim ettiğini yaz.",
+};
+
+export function buildDmTextHandoverTooManyText(
+  raw: string | null | undefined,
+): string {
+  return DM_TEXT_HANDOVER_TOO_MANY[pickLanguage(raw)];
+}

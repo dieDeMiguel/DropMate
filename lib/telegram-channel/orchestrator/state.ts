@@ -1,5 +1,5 @@
 import type { PackageCarrier } from "../../redis.js";
-import type { ReceptionRequest, Resident } from "../../redis.js";
+import type { Package, ReceptionRequest, Resident } from "../../redis.js";
 import type { ConfirmPickupResult } from "../../pickup.js";
 import type { AcceptReceptionRequestResult } from "../../reception-request.js";
 import type {
@@ -47,6 +47,7 @@ export type DmIntentKind =
   | "flow2-reception"
   | "flow2-volunteer-early-arrival"
   | "pickup-confirmation"
+  | "handover-confirmation"
   | "registration"
   | "other";
 
@@ -218,6 +219,58 @@ export type State =
       readonly inbound: TelegramInboundMessage;
       readonly language: string;
     }
+  // ---------------------------------------------------------------------
+  // Holder-side handover ("Abgegeben", "She picked it up"). Mirrors the
+  // `dm-text-pickup-*` family above, but resolves the package from the
+  // caller's own HELD list rather than their addressed-to list, and the
+  // 2+ case is answered with a per-package keyboard rather than prose —
+  // the holder has no earlier per-package DM to scroll back to.
+  // ---------------------------------------------------------------------
+  // High-conf handover-confirmation, exactly 1 held package,
+  // confirmHandover succeeded — confirmation DM + recipient courtesy DM
+  // when the recipient is a registered resident.
+  | {
+      readonly kind: "dm-text-handover-confirmed";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+      readonly result: ConfirmPickupResult;
+    }
+  // Handover-confirmation, 1 package, PICKUP_ALREADY_DONE — the
+  // recipient beat the holder to it. Idempotent DM, shared copy.
+  | {
+      readonly kind: "dm-text-handover-already-done";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+    }
+  // Handover-confirmation, 1 package, retry-class error — retry DM.
+  | {
+      readonly kind: "dm-text-handover-retry";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+    }
+  // Handover-confirmation, 0 held packages.
+  | {
+      readonly kind: "dm-text-handover-no-open";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+    }
+  // Handover-confirmation, 2+ held packages — one button per package so
+  // the holder disambiguates in a single tap. `packages` is already
+  // trimmed to `HANDOVER_CHOICE_LIMIT`.
+  | {
+      readonly kind: "dm-text-handover-multiple";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+      readonly packages: readonly Package[];
+    }
+  // Handover-confirmation with more held packages than fit on one
+  // keyboard — point the holder at `/status` rather than truncate
+  // silently.
+  | {
+      readonly kind: "dm-text-handover-too-many";
+      readonly inbound: TelegramInboundMessage;
+      readonly language: string;
+    }
   // High-conf flow2-volunteer-early-arrival, exactly 1 matched RR as
   // volunteer, registerPackage succeeded — DMs recipient (with
   // [Abgeholt]) + DMs volunteer ack (v2.1 #121).
@@ -312,6 +365,46 @@ export type State =
   // Treated as not-recipient (same toast) per v2.1 #108.
   | {
       readonly kind: "callback-pickup-unregistered";
+      readonly inbound: TelegramInboundCallback;
+    }
+  // Callback `confirm_handover:<packageId>` success — the caller is the
+  // package's holder and confirmHandover flipped it to `picked_up` with
+  // `closedBy: "holder"`. `result` carries the summaries needed for the
+  // recipient courtesy DM.
+  | {
+      readonly kind: "callback-handover";
+      readonly inbound: TelegramInboundCallback;
+      readonly caller: Resident;
+      readonly result: ConfirmPickupResult;
+    }
+  // Callback `confirm_handover` rejected because the caller isn't the
+  // package's holder (lib threw `HANDOVER_NOT_HOLDER`). Permanent — the
+  // channel strips the keyboard.
+  | {
+      readonly kind: "callback-handover-not-holder";
+      readonly inbound: TelegramInboundCallback;
+      readonly caller: Resident;
+    }
+  // Callback `confirm_handover` rejected because the package is already
+  // `picked_up` (lib threw the shared `PICKUP_ALREADY_DONE`). Expected
+  // whenever the recipient tapped [Abgeholt] first.
+  | {
+      readonly kind: "callback-handover-already-done";
+      readonly inbound: TelegramInboundCallback;
+      readonly caller: Resident;
+    }
+  // Callback `confirm_handover` failed with a recoverable error — toast
+  // only, keyboard stays live so the holder can re-tap.
+  | {
+      readonly kind: "callback-handover-error";
+      readonly inbound: TelegramInboundCallback;
+      readonly language: string | null;
+    }
+  // Callback `confirm_handover` from an unregistered or anonymous
+  // tapper. An unregistered user holds nothing, so: same toast as
+  // not-holder.
+  | {
+      readonly kind: "callback-handover-unregistered";
       readonly inbound: TelegramInboundCallback;
     }
   // Callback `accept_reception_group:<requestId>` success — the lib

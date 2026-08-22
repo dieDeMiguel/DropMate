@@ -113,3 +113,52 @@ export function buildVlc3PathDm(raw: string | null | undefined): string {
   const language = pickLanguage(raw);
   return VLC_3_PATH_DMS[language];
 }
+
+/**
+ * Text-path twin of `VLC_3_PATH_DMS`. Same three exits, worded for
+ * someone who *typed* something the classifier couldn't place.
+ *
+ * Why a separate table: `dm-text-vlc` used to send the photo copy, so a
+ * holder who wrote "She picked it up" got told "I couldn't classify that
+ * photo confidently" — no photo involved. In the 2026-08-22 live trace
+ * that single wrong noun is what made the bot look broken, on top of the
+ * missing handover route it was masking. The photo path keeps its own
+ * copy; nothing about `buildVlc3PathDm` changes.
+ *
+ * The first bullet is inverted relative to the photo version: there the
+ * best next step is "retake the photo", here it's "send a photo instead",
+ * since a label photo parses far more reliably than prose.
+ */
+const VLC_TEXT_RECOVERY_DMS: Readonly<Record<SupportedLanguage, string>> = {
+  de:
+    "Das habe ich nicht sicher verstanden. Drei Wege weiter:\n" +
+    "• Hast du ein Paket angenommen? Schick mir ein Foto vom Etikett — ich registriere es dann.\n" +
+    "• Oder tippe die Etikett-Details als Text (z. B. „DHL für Anna Müller, Nummer 5\").\n" +
+    "• Oder erwartest du selbst ein Paket? Dann nutze /receive (z. B. /receive DHL morgen 14-16).\n" +
+    "Falls du dich noch nicht registriert hast, beginne mit /register.",
+  en:
+    "I didn't understand that with confidence. Three options:\n" +
+    "• Did you take in a package? Send me a photo of the label and I'll register it.\n" +
+    "• Or type the label details as text (e.g. \"DHL for Anna Müller at #5\").\n" +
+    "• Or are you expecting a package yourself? Use /receive (e.g. /receive DHL morgen 14-16).\n" +
+    "If you haven't registered yet, start with /register.",
+  es:
+    "No entendí eso con seguridad. Tres opciones:\n" +
+    "• ¿Recibiste un paquete? Mándame una foto de la etiqueta y lo registro.\n" +
+    "• O escribe los datos como texto (p. ej. „DHL para Anna Müller, número 5\").\n" +
+    "• ¿O esperas un paquete tú mismo? Usa /receive (p. ej. /receive DHL morgen 14-16).\n" +
+    "Si aún no te has registrado, empieza con /register.",
+  tr:
+    "Bunu net anlayamadım. Üç seçenek var:\n" +
+    "• Bir paket mi teslim aldın? Etiketin fotoğrafını gönder, kaydedeyim.\n" +
+    "• Ya da etiket bilgilerini yaz (örn. „Anna Müller için DHL, no. 5\").\n" +
+    "• Kendi paketini mi bekliyorsun? /receive ile dene (örn. /receive DHL morgen 14-16).\n" +
+    "Henüz kayıt olmadıysan /register ile başla.",
+};
+
+export function buildVlcTextRecoveryDm(
+  raw: string | null | undefined,
+): string {
+  const language = pickLanguage(raw);
+  return VLC_TEXT_RECOVERY_DMS[language];
+}

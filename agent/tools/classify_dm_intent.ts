@@ -7,6 +7,14 @@
  * addition to Flow 2 ("I won't be home") inbounds. Both routes are
  * channel-deterministic — the agent never runs on the success path.
  *
+ * `handover-confirmation` is the holder-side mirror of
+ * `pickup-confirmation` ("Abgegeben", "She picked it up"). It exists
+ * because a package addressed to an UNREGISTERED neighbour can never
+ * be closed by its recipient, so the holder is the only person who
+ * can say it is done. Note that several languages separate the two
+ * intents by one letter ("Lo recogí" vs "Lo recogió", "Aldım" vs
+ * "Aldı") — the prompt spells this out at length.
+ *
  * v2.1 Slice 1 (#86): in v2, the conversational agent decided whether
  * an inbound free-text DM should write a reception request,
  * `register_expected_delivery`, look up neighbours, etc. The v2
@@ -106,6 +114,7 @@ const modelOutputSchema = z.object({
       "flow2-reception",
       "flow2-volunteer-early-arrival",
       "pickup-confirmation",
+      "handover-confirmation",
       "registration",
       "other",
     ])
@@ -141,6 +150,16 @@ const modelOutputSchema = z.object({
         "                                      list. Set when the writer is\n" +
         "                                      unambiguously closing their\n" +
         "                                      own pickup. Conservative bias.\n" +
+        "  - 'handover-confirmation'        — the writer is the HOLDER,\n" +
+        "                                      reporting they gave a package\n" +
+        "                                      they were keeping to the person\n" +
+        "                                      it was addressed to ('Abgegeben',\n" +
+        "                                      'She picked it up', 'Delivered',\n" +
+        "                                      'Se lo entregué', 'Teslim ettim').\n" +
+        "                                      The mirror image of\n" +
+        "                                      'pickup-confirmation': possession\n" +
+        "                                      LEAVES the writer rather than\n" +
+        "                                      arriving. Conservative bias.\n" +
         "  - 'registration'                 — `/register <name>, <street>\n" +
         "                                      <number>` shape or the\n" +
         "                                      free-text equivalent.\n" +
@@ -212,6 +231,11 @@ const modelOutputSchema = z.object({
         "    unambiguously announcing they took possession ('Hab\n" +
         "    abgeholt', 'Picked up', 'Recibido', 'Teslim aldım'). A\n" +
         "    bare 'danke' or unrelated text is NOT a pickup confirmation.\n" +
+        "  - kind 'handover-confirmation': `high` ONLY when the writer\n" +
+        "    unambiguously reports releasing possession to the addressee\n" +
+        "    ('Abgegeben', 'She picked it up', 'Delivered', 'Se lo\n" +
+        "    entregué', 'Teslim ettim'). Vague closure ('erledigt', 'all\n" +
+        "    sorted', 'passt') is medium or low.\n" +
         "  - kind 'registration': `high` on `/register …`; lower on\n" +
         "    free-text registration shapes.\n" +
         "  - kind 'other': always `low`.\n" +
@@ -234,6 +258,7 @@ export type DmIntentKind =
   | "flow2-reception"
   | "flow2-volunteer-early-arrival"
   | "pickup-confirmation"
+  | "handover-confirmation"
   | "registration"
   | "other";
 
@@ -271,6 +296,9 @@ export const classifierSystemPrompt = [
   "  - 'pickup-confirmation'          — the writer is confirming they",
   "                                      already collected a held package",
   "                                      addressed to them.",
+  "  - 'handover-confirmation'        — the writer was HOLDING a package",
+  "                                      for a neighbour and is reporting",
+  "                                      they handed it over to them.",
   "  - 'registration'                 — `/register …` or the free-text",
   "                                      registration shape.",
   "  - 'other'                        — chit-chat, Flow 0 pre-announce",
@@ -325,6 +353,9 @@ export const classifierSystemPrompt = [
   "    'paketi aldım' — writer is the HOLDER reporting early arrival",
   "    on a Flow 2 volunteer match → 'flow2-volunteer-early-arrival'",
   "    (see below)",
+  "  - 'Sie hat es abgeholt' / 'She picked it up' / 'Ya lo recogió' /",
+  "    'Aldı' — THIRD person. The writer is the holder describing",
+  "    SOMEONE ELSE collecting → 'handover-confirmation' (see below)",
   "",
   "===== kind: 'flow2-volunteer-early-arrival' =====",
   "",
@@ -364,10 +395,83 @@ export const classifierSystemPrompt = [
   "  - 'Habe ein Paket für Müller angenommen' alone (no early-arrival",
   "    context) — Flow 1 group label registration → 'other'",
   "  - 'Wann kommt mein Paket?' — Flow 3 status question → 'other'",
+  "  - 'Abgegeben' / 'She picked it up' / 'Se lo entregué' / 'Teslim",
+  "    ettim' — possession LEAVES the writer, it does not arrive →",
+  "    'handover-confirmation'",
   "",
   "Carrier hint: optional. If the writer mentions a carrier ('Hab das",
   "DHL-Paket schon'), include it as `carrier`; otherwise omit. Do NOT",
   "require a carrier for high confidence on this kind.",
+  "",
+  "===== kind: 'handover-confirmation' =====",
+  "",
+  "The writer was HOLDING a neighbour's package and is reporting that",
+  "they have now given it to the person it is addressed to. This is the",
+  "mirror image of 'pickup-confirmation': there, possession ARRIVES at",
+  "the writer; here, possession LEAVES them.",
+  "",
+  "It exists because the addressee is often not a registered DropMate",
+  "user, so they can never confirm the pickup themselves. Without this",
+  "kind the package stays open forever and the holder keeps getting",
+  "reminders — which is exactly the complaint this kind fixes. So when",
+  "a holder's message plainly means 'this one is done, I gave it to",
+  "them', classify it here rather than dropping it into 'other'.",
+  "",
+  "Canonical phrasings:",
+  "  DE: 'Abgegeben', 'Hab übergeben', 'Habe es übergeben', 'Ist",
+  "      übergeben', 'Sie hat es abgeholt', 'Er hat es abgeholt',",
+  "      'Hab es ihr gegeben', 'Paket ist raus'",
+  "  EN: 'She picked it up', 'He picked it up', 'They picked it up',",
+  "      'Delivered', 'Handed over', 'Handed it over', 'Gave it to",
+  "      them', 'Gave it to her', 'She has it now'",
+  "  ES: 'Se lo entregué', 'Ya lo recogió', 'Entregado', 'Se lo di',",
+  "      'Lo tiene ella'",
+  "  TR: 'Teslim ettim', 'Aldı', 'Verdim', 'Ona verdim', 'Teslim",
+  "      edildi'",
+  "",
+  "===== CRITICAL: who moved the package =====",
+  "",
+  "Several languages separate these two intents by ONE letter. Read the",
+  "verb person before deciding:",
+  "",
+  "  'Hab abgeholt'   (I collected)      → 'pickup-confirmation'",
+  "  'Sie hat es abgeholt' (she collected) → 'handover-confirmation'",
+  "",
+  "  'Picked up' / 'I picked it up'      → 'pickup-confirmation'",
+  "  'She picked it up'                  → 'handover-confirmation'",
+  "",
+  "  'Lo recogí'      (I collected)      → 'pickup-confirmation'",
+  "  'Lo recogió'     (they collected)   → 'handover-confirmation'",
+  "",
+  "  'Aldım'          (I took)           → 'pickup-confirmation'",
+  "  'Aldı'           (they took)        → 'handover-confirmation'",
+  "",
+  "First person taking = the writer is the recipient. Third person",
+  "taking, or first person GIVING ('ich habe abgegeben', 'I handed it",
+  "over'), = the writer is the holder releasing it.",
+  "",
+  "Confidence rules:",
+  "  - `high`   — unambiguous release language (one of the canonical",
+  "               phrasings or a clear paraphrase) where the package",
+  "               plainly left the writer's hands.",
+  "  - `medium` — closure implied but the direction is unclear",
+  "               ('erledigt', 'all sorted', 'passt so', 'done').",
+  "  - `low`    — uncertain.",
+  "",
+  "NOT 'handover-confirmation':",
+  "  - 'Hab abgeholt' / 'Picked up' — first person taking, the writer",
+  "    is the recipient → 'pickup-confirmation'",
+  "  - 'Hab das Paket schon' / 'ya lo tengo' — possession arriving at a",
+  "    Flow 2 volunteer → 'flow2-volunteer-early-arrival'",
+  "  - 'Habe ein Paket für Müller angenommen' — the writer just TOOK IN",
+  "    a package; the handover has not happened yet → 'other'",
+  "  - 'Ich bringe es ihr morgen' — a future intention, not a completed",
+  "    handover → 'other'",
+  "  - 'Danke' / 'Passt' alone — too generic → 'other'",
+  "",
+  "No carrier or window is required on this kind. The channel resolves",
+  "WHICH package from the writer's own open-holdings list, so never",
+  "guess an identifier.",
   "",
   "Absence-signal phrases to recognise (across languages):",
   "  DE: 'nicht zu Hause', 'nicht da', 'im Büro', 'unterwegs',",
@@ -442,19 +546,25 @@ export const classifierSystemPrompt = [
   "           window present), OR kind: 'flow2-volunteer-early-arrival'",
   "           AND unambiguous possession language, OR kind:",
   "           'pickup-confirmation' AND unambiguous closing language, OR",
-  "           kind: 'registration' with the `/register` prefix.",
+  "           kind: 'handover-confirmation' AND unambiguous release",
+  "           language, OR kind: 'registration' with the `/register`",
+  "           prefix.",
   "  medium — kind: 'flow2-reception' AND absenceSignal but no",
   "           supporting field, OR kind:",
   "           'flow2-volunteer-early-arrival' with fuzzy possession",
   "           language ('it arrived' alone), OR kind:",
-  "           'pickup-confirmation' with fuzzy closing language.",
+  "           'pickup-confirmation' with fuzzy closing language, OR",
+  "           kind: 'handover-confirmation' where closure is implied but",
+  "           the direction is unclear.",
   "  low    — kind: 'other' (always), or kind uncertain.",
   "",
   "Bias toward LOWER confidence when uncertain. A false-positive Flow 2",
   "posts to the group (privacy leak per PRD §9); a false-positive pickup",
   "closes the wrong package (canonical state corruption); a",
   "false-positive 'flow2-volunteer-early-arrival' writes a Package the",
-  "volunteer doesn't actually have (canonical-state corruption). False",
+  "volunteer doesn't actually have; a false-positive",
+  "'handover-confirmation' closes a package still sitting in the",
+  "holder's hallway (all canonical-state corruption). False",
   "negatives are cheap — the writer can re-DM with clearer wording.",
 ].join("\n");
 
@@ -592,7 +702,8 @@ export default defineTool({
   description:
     "Classify a free-text DM by intent kind ('flow2-reception', " +
     "'flow2-volunteer-early-arrival', 'pickup-confirmation', " +
-    "'registration', 'other'), extracting Flow-2 supporting fields " +
+    "'handover-confirmation', 'registration', 'other'), extracting " +
+    "Flow-2 supporting fields " +
     "(carrier / date / window) when present. " +
     "Tries Gemini 2.5 Flash first, falls back to Claude Sonnet 4.6 if " +
     "the primary errors. Returns `{ kind, absenceSignal, carrier?, " +

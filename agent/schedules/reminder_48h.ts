@@ -6,6 +6,17 @@
  * holder + the recipient (when registered). Marks each `reminded: true`
  * so the next tick doesn't re-fire.
  *
+ * The holder side is deliberately NOT model-driven any more. It used to
+ * be "DM the holder" followed by "call mark_package_reminded"; in prod
+ * on 2026-08-22 the model did the first and skipped the second, so the
+ * cron re-fired hourly at a holder who had already handed the package
+ * over and had no button to say so. Both effects now live inside
+ * `send_holder_reminder`, which also attaches [Übergeben]. A de-dup
+ * guarantee should not be a sentence in a prompt.
+ *
+ * The recipient DM (step 3a) stays model-composed — it has no de-dup
+ * responsibility, so the same failure class doesn't apply.
+ *
  * No `channel:` field — schedules with a channel send the agent's
  * final stream output to one chat. We need to fan out to many chats
  * (holder + recipient per package, across all streets), which only
@@ -38,14 +49,14 @@ Procedure — follow exactly, no creative liberties:
       (\`entry.holder.name\`, house \`entry.holder.houseNumber\`,
       floor and buzzer when set). Mention the carrier
       (\`entry.carrier\`). Keep it warm and one sentence.
-   b. If \`entry.holder\` is non-null, call \`notify_recipient\`
-      with \`recipientResidentId: entry.holder.id\` and a short DM
-      in \`entry.holder.language ?? "de"\` reminding them they
-      still have a package for \`entry.recipientName\`
-      (Hs.\`entry.recipientHouseNumber\`, carrier
-      \`entry.carrier\`). Acknowledge the reminder is automatic so
-      they don't feel chased.
-   c. Call \`mark_package_reminded\` with \`packageId: entry.packageId\`.
+   b. Call \`send_holder_reminder\` with
+      \`packageId: entry.packageId\`. That one call DMs the holder
+      AND marks the package reminded. Do NOT write the holder's
+      message yourself, do NOT use \`notify_recipient\` for the
+      holder, and do NOT call \`mark_package_reminded\` — the
+      reminder must carry the [Übergeben] button, which only
+      \`send_holder_reminder\` attaches, and splitting the two
+      effects is what caused the reminder loop this tool replaced.
 4. Never post to the group from this schedule. Reminders are private.
 5. If any tool call throws, log it in your final reply and move to
    the next entry. Don't let one bad package skip the rest.

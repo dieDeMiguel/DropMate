@@ -213,6 +213,14 @@ export interface Package {
   readonly status: PackageStatus;
   readonly receivedAt: number;
   readonly pickedUpAt: number | null;
+  /**
+   * Which side closed the package out. `"recipient"` when the addressee
+   * confirmed pickup themselves; `"holder"` when the neighbour holding it
+   * reported handing it over. Optional because records written before
+   * holder-side handover existed have no value — treat `undefined` on a
+   * `picked_up` package as `"recipient"`, the only path that existed then.
+   */
+  readonly closedBy?: "recipient" | "holder";
   readonly reminded: boolean;
   /**
    * Unix ms (day-precision is fine — set to start-of-day UTC from a

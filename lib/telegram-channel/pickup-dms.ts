@@ -217,3 +217,54 @@ export function buildVolunteerEarlyArrivalAckDmText(args: {
   const language = pickLanguage(args.language);
   return VOLUNTEER_EARLY_ARRIVAL_ACK_TEMPLATES[language](args.requesterName);
 }
+
+/**
+ * Toast for `HANDOVER_NOT_HOLDER` — the caller tapped `[Übergeben]` on
+ * a package someone else is holding (stale keyboard, forwarded
+ * message). Permanent, like `pickupNotRecipientToast`: the channel
+ * strips the keyboard.
+ */
+const HANDOVER_NOT_HOLDER_TOASTS: Readonly<Record<SupportedLanguage, string>> = {
+  de: "Dieses Paket liegt nicht bei dir.",
+  en: "You're not the one holding this package.",
+  es: "No eres quien guarda este paquete.",
+  tr: "Bu paket sende değil.",
+};
+
+export function handoverNotHolderToast(
+  raw: string | null | undefined,
+): string {
+  return HANDOVER_NOT_HOLDER_TOASTS[pickLanguage(raw)];
+}
+
+/**
+ * Courtesy DM to a **registered** recipient after the holder closed the
+ * package from their side. Purely informational — the holder's word is
+ * taken as authoritative, so there is no dispute button here. It exists
+ * so the recipient isn't left with a package that silently vanished
+ * from their status view.
+ *
+ * Skipped entirely when the recipient never registered, which is the
+ * case that motivated holder-side handover in the first place.
+ */
+const HANDOVER_RECIPIENT_NOTICE_TEMPLATES: Readonly<
+  Record<SupportedLanguage, (holderName: string) => string>
+> = {
+  de: (holder) =>
+    `${holder} hat notiert, dass du dein Paket bekommen hast. Damit ist es bei mir abgeschlossen.`,
+  en: (holder) =>
+    `${holder} noted that you've received your package, so I've closed it out.`,
+  es: (holder) =>
+    `${holder} anotó que ya recibiste tu paquete, así que lo doy por cerrado.`,
+  tr: (holder) =>
+    `${holder}, paketini aldığını not etti. Bende kapattım.`,
+};
+
+export function buildHandoverRecipientNoticeDmText(args: {
+  readonly holderName: string;
+  readonly language: string | null | undefined;
+}): string {
+  return HANDOVER_RECIPIENT_NOTICE_TEMPLATES[pickLanguage(args.language)](
+    args.holderName,
+  );
+}

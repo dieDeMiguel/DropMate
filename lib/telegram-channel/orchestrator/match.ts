@@ -13,6 +13,11 @@ import {
   buildDmTextPickupNoOpenPackagesText,
   buildDmTextPickupRetryText,
   buildDmTextPickupWaitingOnVolunteerText,
+  buildDmTextHandoverConfirmedText,
+  buildDmTextHandoverMultipleText,
+  buildDmTextHandoverNoOpenText,
+  buildDmTextHandoverTooManyText,
+  buildHandoverDisambiguationKeyboard,
   buildGroupAckText,
   buildGroupLabelPrivacyNudge,
   buildDuplicatePackagePrompt,
@@ -28,11 +33,14 @@ import {
 import {
   buildFlow2AckDm,
   buildVlc3PathDm,
+  buildVlcTextRecoveryDm,
 } from "../flow-2-dms.js";
 import {
+  buildHandoverRecipientNoticeDmText,
   buildHolderThanksDmText,
   buildRecipientReadyToPickUpDmText,
   buildVolunteerEarlyArrivalAckDmText,
+  handoverNotHolderToast,
   pickupAlreadyDoneToast,
   pickupNotRecipientToast,
   pickupRetryToast,
@@ -147,6 +155,21 @@ export function match(state: State): { state: State; actions: Action[] } {
     case "callback-pickup-unregistered":
       return { state, actions: callbackPickupUnregisteredActions(state) };
 
+    case "callback-handover":
+      return { state, actions: callbackHandoverActions(state) };
+
+    case "callback-handover-not-holder":
+      return { state, actions: callbackHandoverNotHolderActions(state) };
+
+    case "callback-handover-already-done":
+      return { state, actions: callbackHandoverAlreadyDoneActions(state) };
+
+    case "callback-handover-error":
+      return { state, actions: callbackHandoverErrorActions(state) };
+
+    case "callback-handover-unregistered":
+      return { state, actions: callbackHandoverUnregisteredActions(state) };
+
     case "callback-accept":
       return { state, actions: callbackAcceptActions(state) };
 
@@ -215,6 +238,24 @@ export function match(state: State): { state: State; actions: Action[] } {
 
     case "dm-text-pickup-multiple":
       return { state, actions: dmTextPickupMultipleActions(state) };
+
+    case "dm-text-handover-confirmed":
+      return { state, actions: dmTextHandoverConfirmedActions(state) };
+
+    case "dm-text-handover-already-done":
+      return { state, actions: dmTextHandoverAlreadyDoneActions(state) };
+
+    case "dm-text-handover-retry":
+      return { state, actions: dmTextHandoverRetryActions(state) };
+
+    case "dm-text-handover-no-open":
+      return { state, actions: dmTextHandoverNoOpenActions(state) };
+
+    case "dm-text-handover-multiple":
+      return { state, actions: dmTextHandoverMultipleActions(state) };
+
+    case "dm-text-handover-too-many":
+      return { state, actions: dmTextHandoverTooManyActions(state) };
 
     case "dm-text-volunteer-early-arrival":
       return { state, actions: dmTextVolunteerEarlyArrivalActions(state) };
@@ -359,6 +400,112 @@ function callbackPickupUnregisteredActions(
     // v2.1 #114: keyboard stays live. Same rationale as
     // PICKUP_NOT_RECIPIENT — only path here is a stale pre-#114
     // group keyboard.
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// callback-handover* — confirm_handover tap branches (holder-side close)
+// ---------------------------------------------------------------------------
+
+/**
+ * Shared success render for both handover entry points (button tap and
+ * free text). Emits the recipient courtesy DM when — and only when —
+ * the recipient is a registered resident. Unregistered recipients are
+ * the whole reason this path exists, so their absence is normal, not an
+ * error worth logging.
+ *
+ * `recipientResidentId` doubles as the Telegram chat id (residents are
+ * keyed by platformId in Redis), the same assumption
+ * `dmTextVolunteerEarlyArrivalActions` makes.
+ */
+function handoverRecipientNoticeActions(
+  result: Extract<State, { kind: "callback-handover" }>["result"],
+): Action[] {
+  const recipientId = result.package.recipientResidentId;
+  if (!recipientId) return [];
+
+  const recipientChatId = Number(recipientId);
+  if (!Number.isFinite(recipientChatId)) return [];
+
+  return [
+    Action.sendDirectMessage(
+      recipientChatId,
+      buildHandoverRecipientNoticeDmText({
+        holderName: result.holder?.name ?? "",
+        language: result.recipient?.language ?? null,
+      }),
+      { traceStage: "dm", traceExtras: { kind: "handover-recipient-notice" } },
+    ),
+  ];
+}
+
+function callbackHandoverActions(
+  state: Extract<State, { kind: "callback-handover" }>,
+): Action[] {
+  const { inbound: cb, caller, result } = state;
+  return [
+    Action.answerCallback(cb.callbackId),
+    Action.stripKeyboard(cb.chatId, cb.messageId),
+    Action.sendDirectMessage(
+      cb.chatId,
+      buildDmTextHandoverConfirmedText(caller.language ?? cb.fromLanguageCode),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-confirm" } },
+    ),
+    ...handoverRecipientNoticeActions(result),
+  ];
+}
+
+function callbackHandoverNotHolderActions(
+  state: Extract<State, { kind: "callback-handover-not-holder" }>,
+): Action[] {
+  const { inbound: cb, caller } = state;
+  return [
+    Action.answerCallback(
+      cb.callbackId,
+      handoverNotHolderToast(caller.language ?? cb.fromLanguageCode),
+    ),
+    // Permanent rejection AND the keyboard only ever lives in the
+    // holder's own 1:1 chat, so nobody else loses a live button by
+    // stripping it here.
+    Action.stripKeyboard(cb.chatId, cb.messageId),
+  ];
+}
+
+function callbackHandoverAlreadyDoneActions(
+  state: Extract<State, { kind: "callback-handover-already-done" }>,
+): Action[] {
+  const { inbound: cb, caller } = state;
+  return [
+    Action.answerCallback(
+      cb.callbackId,
+      pickupAlreadyDoneToast(caller.language ?? cb.fromLanguageCode),
+    ),
+    // The recipient closed it first. Strip so the stale button stops
+    // inviting taps that can now only ever fail.
+    Action.stripKeyboard(cb.chatId, cb.messageId),
+  ];
+}
+
+function callbackHandoverErrorActions(
+  state: Extract<State, { kind: "callback-handover-error" }>,
+): Action[] {
+  const { inbound: cb, language } = state;
+  return [
+    Action.answerCallback(cb.callbackId, pickupRetryToast(language)),
+    // Keyboard stays live so the holder can re-tap once the hiccup
+    // clears — this is the button that stops the reminder loop.
+  ];
+}
+
+function callbackHandoverUnregisteredActions(
+  state: Extract<State, { kind: "callback-handover-unregistered" }>,
+): Action[] {
+  const { inbound: cb } = state;
+  return [
+    Action.answerCallback(
+      cb.callbackId,
+      handoverNotHolderToast(cb.fromLanguageCode),
+    ),
   ];
 }
 
@@ -1016,6 +1163,95 @@ function dmTextPickupMultipleActions(
   ];
 }
 
+function dmTextHandoverConfirmedActions(
+  state: Extract<State, { kind: "dm-text-handover-confirmed" }>,
+): Action[] {
+  const { inbound, language, result } = state;
+  return [
+    Action.sendDirectMessage(
+      inbound.chatId,
+      buildDmTextHandoverConfirmedText(language),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-confirm" } },
+    ),
+    ...handoverRecipientNoticeActions(result),
+  ];
+}
+
+function dmTextHandoverAlreadyDoneActions(
+  state: Extract<State, { kind: "dm-text-handover-already-done" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildDmTextPickupAlreadyDoneText(state.language),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-already-done" } },
+    ),
+  ];
+}
+
+function dmTextHandoverRetryActions(
+  state: Extract<State, { kind: "dm-text-handover-retry" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildDmTextPickupRetryText(state.language),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-retry" } },
+    ),
+  ];
+}
+
+function dmTextHandoverNoOpenActions(
+  state: Extract<State, { kind: "dm-text-handover-no-open" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildDmTextHandoverNoOpenText(state.language),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-no-open" } },
+    ),
+  ];
+}
+
+/**
+ * The one place the handover path improves on its pickup sibling: the
+ * holder gets a button per package instead of prose telling them to
+ * scroll back through DMs they never received.
+ */
+function dmTextHandoverMultipleActions(
+  state: Extract<State, { kind: "dm-text-handover-multiple" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildDmTextHandoverMultipleText(state.language),
+      {
+        traceStage: "dm",
+        traceExtras: { kind: "flow1-handover-multiple" },
+        keyboard: buildHandoverDisambiguationKeyboard(
+          state.packages.map((pkg) => ({
+            id: pkg.id,
+            recipientName: pkg.recipientName,
+            recipientHouseNumber: pkg.recipientHouseNumber,
+          })),
+        ),
+      },
+    ),
+  ];
+}
+
+function dmTextHandoverTooManyActions(
+  state: Extract<State, { kind: "dm-text-handover-too-many" }>,
+): Action[] {
+  return [
+    Action.sendDirectMessage(
+      state.inbound.chatId,
+      buildDmTextHandoverTooManyText(state.language),
+      { traceStage: "dm", traceExtras: { kind: "flow1-handover-too-many" } },
+    ),
+  ];
+}
+
 function dmTextVolunteerEarlyArrivalActions(
   state: Extract<State, { kind: "dm-text-volunteer-early-arrival" }>,
 ): Action[] {
@@ -1097,13 +1333,16 @@ function dmTextVlcActions(
   // classifier confidence gets the bounded 3-path VLC recovery DM, NOT a
   // sendToEve fallthrough. The agent has no output channel on this branch
   // — the v2 welcome-wall regression class is now structurally impossible.
+  //
+  // Text-worded variant: the photo copy ("that photo") was being sent to
+  // people who had typed, not photographed.
   return [
     Action.sendDirectMessage(
       state.inbound.chatId,
-      buildVlc3PathDm(state.language),
+      buildVlcTextRecoveryDm(state.language),
       {
         traceStage: "dm",
-        traceExtras: { kind: "vlc-3-path" },
+        traceExtras: { kind: "vlc-text-recovery" },
       },
     ),
   ];

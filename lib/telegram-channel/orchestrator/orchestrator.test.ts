@@ -8,11 +8,14 @@ import {
   type AcceptReceptionRequestResult,
 } from "../../reception-request.js";
 import {
+  ConfirmHandoverError,
   ConfirmPickupError,
+  HANDOVER_NOT_HOLDER_ERROR_CODE,
   PICKUP_ALREADY_DONE_ERROR_CODE,
   PICKUP_NOT_RECIPIENT_ERROR_CODE,
   type ConfirmPickupResult,
 } from "../../pickup.js";
+import { HANDOVER_CHOICE_LIMIT } from "../flow-1-dms.js";
 import type { TelegramInboundCallback } from "../inbound.js";
 import { emitTrace, runWithTrace, subscribe } from "../../trace.js";
 import { Action } from "./action.js";
@@ -258,10 +261,13 @@ describe("match — dm-text-vlc (welcome-wall structural guarantee, #136)", () =
     // welcome-wall regression class.
     expect(actions[0]!.kind).not.toBe("send-to-eve");
     const dmText = (actions[0] as Extract<typeof actions[0], { kind: "send-direct-message" }>).text;
-    // 3-path VLC content — the same text dm-photo `kind:"unknown"` emits.
+    // 3-path VLC content, in the TEXT wording — the photo copy ("das
+    // Foto") used to land here on people who had typed, not
+    // photographed.
     expect(dmText).toContain("Etikett");
     expect(dmText).toContain("/receive");
     expect(dmText).toContain("/register");
+    expect(dmText).not.toMatch(/das Foto nicht/i);
   });
 
   it("localises to en/es/tr via the language field", () => {
@@ -1284,6 +1290,7 @@ function makeBuildDeps(overrides: Partial<BuildStateDeps> = {}): BuildStateDeps 
     getRegisteredResident: vi.fn().mockResolvedValue(resident),
     isRegisteredResident: vi.fn().mockResolvedValue(true),
     confirmPickup: vi.fn().mockResolvedValue(pickupSuccessResult),
+    confirmHandover: vi.fn().mockResolvedValue(pickupSuccessResult),
     acceptReceptionRequest: vi.fn().mockResolvedValue(acceptSuccessResult),
     parsePackagePhoto: vi
       .fn()
@@ -1311,6 +1318,7 @@ function makeBuildDeps(overrides: Partial<BuildStateDeps> = {}): BuildStateDeps 
     }),
     resolveRecipient: vi.fn().mockResolvedValue({ kind: "unknown" } as never),
     listOpenPackagesForRecipient: vi.fn().mockResolvedValue([]),
+    listOpenPackagesForHolder: vi.fn().mockResolvedValue([]),
     listMatchedReceptionRequestsForRequester: vi.fn().mockResolvedValue([]),
     listMatchedReceptionRequestsForVolunteer: vi.fn().mockResolvedValue([]),
     getResidentByPlatformId: vi.fn().mockResolvedValue(null),
@@ -1437,6 +1445,532 @@ describe("match: callback-pickup family", () => {
       kind: "answer-callback",
       text: "No eres el destinatario de este paquete.",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// match / buildState — handover family (holder-side close)
+//
+// The route that did not exist on 2026-08-22: a package whose recipient
+// never registered has `recipientResidentId: null`, so `confirmPickup`
+// could never authorise anyone and the 48h cron re-fired at the holder
+// forever. These tests pin both entry points — the [Übergeben] button on
+// the reminder, and free text like "She picked it up".
+// ---------------------------------------------------------------------------
+
+// Resident id == platformId in production (registration.ts:254), so the
+// courtesy-DM chat id is `Number(recipientResidentId)`. The shared
+// `samplePackage` fixture predates that and uses "res_1", which is not a
+// chat id — override it here rather than churn the pickup fixtures.
+const REGISTERED_RECIPIENT_CHAT_ID = 44444;
+
+const handoverSuccessResult: ConfirmPickupResult = {
+  ...pickupSuccessResult,
+  package: {
+    ...samplePackage,
+    recipientResidentId: String(REGISTERED_RECIPIENT_CHAT_ID),
+    closedBy: "holder",
+  },
+};
+
+// The case the feature exists for: nobody registered on the recipient side.
+const unregisteredRecipientResult: ConfirmPickupResult = {
+  package: {
+    ...samplePackage,
+    recipientResidentId: null,
+    recipientName: "Laura Struck",
+    closedBy: "holder",
+  },
+  holder: pickupSuccessResult.holder,
+  recipient: null,
+};
+
+function heldPackage(overrides: Partial<Package> & { id: string }): Package {
+  return {
+    ...samplePackage,
+    status: "held",
+    pickedUpAt: null,
+    ...overrides,
+  };
+}
+
+function handoverErrorWithCode(
+  code:
+    | typeof HANDOVER_NOT_HOLDER_ERROR_CODE
+    | typeof PICKUP_ALREADY_DONE_ERROR_CODE,
+): ConfirmHandoverError {
+  return new ConfirmHandoverError(code, `lib threw ${code}`);
+}
+
+describe("match: callback-handover family", () => {
+  it("callback-handover (success) emits ack → strip → holder DM → recipient notice", () => {
+    const cb = makeCallback({ data: "confirm_handover:pkg_1" });
+    const { actions } = match({
+      kind: "callback-handover",
+      inbound: cb,
+      caller: holderResident,
+      result: handoverSuccessResult,
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual([
+      "answer-callback",
+      "strip-keyboard",
+      "send-direct-message",
+      "send-direct-message",
+    ]);
+    expect(actions[1]).toMatchObject({
+      chatId: cb.chatId,
+      messageId: cb.messageId,
+    });
+    // Holder ack in the holder's own language (en fixture).
+    expect(actions[2]).toMatchObject({
+      chatId: cb.chatId,
+      text: "Thanks — marked as handed over. No more reminders about it.",
+    });
+    // Courtesy notice to the registered recipient.
+    expect(actions[3]).toMatchObject({
+      chatId: REGISTERED_RECIPIENT_CHAT_ID,
+    });
+  });
+
+  it("callback-handover skips the recipient notice when the recipient never registered", () => {
+    // No recipient chat to notify, and that is the normal case here —
+    // it must not produce a log-error or a crash.
+    const { actions } = match({
+      kind: "callback-handover",
+      inbound: makeCallback({ data: "confirm_handover:pkg_1" }),
+      caller: holderResident,
+      result: unregisteredRecipientResult,
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual([
+      "answer-callback",
+      "strip-keyboard",
+      "send-direct-message",
+    ]);
+  });
+
+  it("callback-handover skips the recipient notice when recipientResidentId is not a chat id", () => {
+    const { actions } = match({
+      kind: "callback-handover",
+      inbound: makeCallback({ data: "confirm_handover:pkg_1" }),
+      caller: holderResident,
+      result: {
+        ...handoverSuccessResult,
+        package: { ...samplePackage, recipientResidentId: "not-a-number" },
+      },
+    });
+
+    expect(actions.filter((a) => a.kind === "send-direct-message")).toHaveLength(
+      1,
+    );
+  });
+
+  it("callback-handover-not-holder toasts and strips — the button lives in a 1:1 chat", () => {
+    const cb = makeCallback({
+      data: "confirm_handover:pkg_1",
+      fromLanguageCode: "en",
+    });
+    const { actions } = match({
+      kind: "callback-handover-not-holder",
+      inbound: cb,
+      caller: { ...resident, language: undefined },
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual([
+      "answer-callback",
+      "strip-keyboard",
+    ]);
+    expect(actions[0]).toMatchObject({ kind: "answer-callback" });
+    expect(
+      (actions[0] as Extract<typeof actions[0], { kind: "answer-callback" }>)
+        .text!.length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("callback-handover-already-done toasts and strips the stale button", () => {
+    const { actions } = match({
+      kind: "callback-handover-already-done",
+      inbound: makeCallback({ data: "confirm_handover:pkg_1" }),
+      caller: resident,
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual([
+      "answer-callback",
+      "strip-keyboard",
+    ]);
+    expect(actions[0]).toMatchObject({
+      text: "Dieses Paket wurde schon abgeholt.",
+    });
+  });
+
+  it("callback-handover-error keeps the keyboard live so the holder can re-tap", () => {
+    // Deliberately unlike the already-done/not-holder arms: this is the
+    // button that stops the reminder loop, so a transient Redis hiccup
+    // must not take it away.
+    const { actions } = match({
+      kind: "callback-handover-error",
+      inbound: makeCallback({ data: "confirm_handover:pkg_1" }),
+      language: "de",
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual(["answer-callback"]);
+    expect(actions[0]).toMatchObject({
+      text: "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
+    });
+  });
+
+  it("callback-handover-unregistered toasts off cb.fromLanguageCode", () => {
+    const cb = makeCallback({
+      data: "confirm_handover:pkg_1",
+      fromLanguageCode: "es",
+    });
+    const { actions } = match({
+      kind: "callback-handover-unregistered",
+      inbound: cb,
+    });
+
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ kind: "answer-callback" });
+  });
+});
+
+describe("match: dm-text-handover family", () => {
+  function dmInbound(text: string) {
+    return {
+      chatId: 200,
+      text,
+      isGroup: false,
+      fromUserId: 200,
+      fromLanguageCode: "de",
+      fromFirstName: "Test",
+      fromLastName: null,
+      fromUsername: null,
+      photoFileId: null,
+    };
+  }
+
+  it("dm-text-handover-confirmed acks the holder and notifies a registered recipient", () => {
+    const { actions } = match({
+      kind: "dm-text-handover-confirmed",
+      inbound: dmInbound("She picked it up"),
+      language: "de",
+      result: handoverSuccessResult,
+    });
+
+    expect(actions.map((a) => a.kind)).toEqual([
+      "send-direct-message",
+      "send-direct-message",
+    ]);
+    expect(actions[0]).toMatchObject({
+      chatId: 200,
+      text: "Danke — als übergeben notiert. Keine weiteren Erinnerungen dazu.",
+    });
+  });
+
+  it("dm-text-handover-multiple attaches one button per package", () => {
+    // The one place this path improves on its pickup sibling, which
+    // tells the holder to scroll back to DMs they never received.
+    const packages = [
+      heldPackage({ id: "pkg_a", recipientName: "Laura Struck", recipientHouseNumber: "9" }),
+      heldPackage({ id: "pkg_b", recipientName: "Jonas Weber", recipientHouseNumber: "12" }),
+    ];
+    const { actions } = match({
+      kind: "dm-text-handover-multiple",
+      inbound: dmInbound("delivered"),
+      language: "de",
+      packages,
+    });
+
+    expect(actions).toHaveLength(1);
+    const dm = actions[0] as Extract<
+      typeof actions[0],
+      { kind: "send-direct-message" }
+    >;
+    expect(dm.keyboard!.inline_keyboard.map((row) => row[0]!.callback_data)).toEqual([
+      "confirm_handover:pkg_a",
+      "confirm_handover:pkg_b",
+    ]);
+    expect(dm.keyboard!.inline_keyboard[0]![0]!.text).toBe("Laura Struck (Hs.9)");
+  });
+
+  it("dm-text-handover-no-open / -too-many / -already-done / -retry each emit one bounded DM", () => {
+    const cases = [
+      { kind: "dm-text-handover-no-open" as const },
+      { kind: "dm-text-handover-too-many" as const },
+      { kind: "dm-text-handover-already-done" as const },
+      { kind: "dm-text-handover-retry" as const },
+    ];
+    for (const c of cases) {
+      const { actions } = match({
+        ...c,
+        inbound: dmInbound("delivered"),
+        language: "de",
+      });
+      expect(actions, c.kind).toHaveLength(1);
+      expect(actions[0]!.kind, c.kind).toBe("send-direct-message");
+      // No agent output channel on any handover branch.
+      expect(actions.some((a) => a.kind === "send-to-eve"), c.kind).toBe(false);
+    }
+  });
+});
+
+describe("buildState: callback-handover family", () => {
+  it("returns callback-handover on success and emits flow1.handover.start/end", async () => {
+    const deps = makeBuildDeps({
+      confirmHandover: vi.fn().mockResolvedValue(handoverSuccessResult),
+    });
+    const events: string[] = [];
+    const unsub = subscribe((e) => events.push(`${e.stage}.${e.phase}`));
+
+    const state = await runWithTrace({ traceId: "t1", kind: "callback" }, () =>
+      buildState(
+        {
+          kind: "callback",
+          callback: makeCallback({ data: "confirm_handover:pkg_1" }),
+        },
+        deps,
+      ),
+    );
+    unsub();
+
+    expect(state).toMatchObject({
+      kind: "callback-handover",
+      caller: resident,
+      result: handoverSuccessResult,
+    });
+    expect(deps.confirmHandover).toHaveBeenCalledWith(resident, "pkg_1");
+    expect(events).toEqual(["flow1.handover.start", "flow1.handover.end"]);
+  });
+
+  it("returns callback-handover-not-holder on HANDOVER_NOT_HOLDER", async () => {
+    const deps = makeBuildDeps({
+      confirmHandover: vi
+        .fn()
+        .mockRejectedValue(handoverErrorWithCode(HANDOVER_NOT_HOLDER_ERROR_CODE)),
+    });
+    const events: string[] = [];
+    const unsub = subscribe((e) => events.push(`${e.stage}.${e.phase}`));
+
+    const state = await runWithTrace({ traceId: "t1", kind: "callback" }, () =>
+      buildState(
+        {
+          kind: "callback",
+          callback: makeCallback({ data: "confirm_handover:pkg_1" }),
+        },
+        deps,
+      ),
+    );
+    unsub();
+
+    expect(state.kind).toBe("callback-handover-not-holder");
+    expect(events).toEqual([
+      "flow1.handover.start",
+      "flow1.handover.reject.not-holder",
+    ]);
+  });
+
+  it("returns callback-handover-already-done on the shared PICKUP_ALREADY_DONE code", async () => {
+    const deps = makeBuildDeps({
+      confirmHandover: vi
+        .fn()
+        .mockRejectedValue(handoverErrorWithCode(PICKUP_ALREADY_DONE_ERROR_CODE)),
+    });
+
+    const state = await runWithTrace({ traceId: "t1", kind: "callback" }, () =>
+      buildState(
+        {
+          kind: "callback",
+          callback: makeCallback({ data: "confirm_handover:pkg_1" }),
+        },
+        deps,
+      ),
+    );
+
+    expect(state.kind).toBe("callback-handover-already-done");
+  });
+
+  it("returns callback-handover-error on any other throw and emits reject.redis-hiccup", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const deps = makeBuildDeps({
+      confirmHandover: vi.fn().mockRejectedValue(new Error("Redis down")),
+    });
+    const events: string[] = [];
+    const unsub = subscribe((e) => events.push(`${e.stage}.${e.phase}`));
+
+    const state = await runWithTrace({ traceId: "t1", kind: "callback" }, () =>
+      buildState(
+        {
+          kind: "callback",
+          callback: makeCallback({ data: "confirm_handover:pkg_1" }),
+        },
+        deps,
+      ),
+    );
+    unsub();
+    errorSpy.mockRestore();
+
+    expect(state.kind).toBe("callback-handover-error");
+    expect(events).toEqual([
+      "flow1.handover.start",
+      "flow1.handover.reject.redis-hiccup",
+    ]);
+  });
+
+  it("returns callback-handover-unregistered when the tapper is not registered", async () => {
+    const deps = makeBuildDeps({
+      getRegisteredResident: vi.fn().mockResolvedValue(null),
+    });
+
+    const state = await buildState(
+      {
+        kind: "callback",
+        callback: makeCallback({ data: "confirm_handover:pkg_1" }),
+      },
+      deps,
+    );
+
+    expect(state.kind).toBe("callback-handover-unregistered");
+    expect(deps.confirmHandover).not.toHaveBeenCalled();
+  });
+});
+
+describe("buildState: dm-text handover-confirmation route", () => {
+  function dmTextInbound(text = "She picked it up") {
+    return {
+      kind: "dm" as const,
+      message: {
+        chatId: 200,
+        text,
+        isGroup: false,
+        fromUserId: 200,
+        fromLanguageCode: "de",
+        fromFirstName: "Test",
+        fromLastName: null,
+        fromUsername: null,
+        photoFileId: null,
+      },
+    };
+  }
+
+  function handoverDeps(overrides: Partial<BuildStateDeps> = {}) {
+    return makeBuildDeps({
+      classifyDmIntent: vi.fn().mockResolvedValue({
+        kind: "handover-confirmation",
+        confidence: "high",
+        reason: "third-person release of possession",
+      }),
+      confirmHandover: vi.fn().mockResolvedValue(handoverSuccessResult),
+      ...overrides,
+    });
+  }
+
+  it("closes the single held package and never reaches the agent", async () => {
+    // The live 2026-08-22 failure, inverted: "She picked it up" used to
+    // fall through to the photo-worded VLC copy.
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi
+        .fn()
+        .mockResolvedValue([heldPackage({ id: "pkg_only" })]),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+    const { actions } = match(state);
+
+    expect(state.kind).toBe("dm-text-handover-confirmed");
+    expect(deps.confirmHandover).toHaveBeenCalledWith(resident, "pkg_only");
+    expect(actions.some((a) => a.kind === "send-to-eve")).toBe(false);
+  });
+
+  it("returns dm-text-handover-no-open when the holder holds nothing", async () => {
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi.fn().mockResolvedValue([]),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+
+    expect(state.kind).toBe("dm-text-handover-no-open");
+    expect(deps.confirmHandover).not.toHaveBeenCalled();
+  });
+
+  it("asks which package — without closing anything — when several are held", async () => {
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi
+        .fn()
+        .mockResolvedValue([
+          heldPackage({ id: "pkg_a" }),
+          heldPackage({ id: "pkg_b" }),
+        ]),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+
+    expect(state.kind).toBe("dm-text-handover-multiple");
+    // Guessing which one to close would be a silent data error.
+    expect(deps.confirmHandover).not.toHaveBeenCalled();
+  });
+
+  it("falls back to dm-text-handover-too-many past the keyboard cap", async () => {
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi
+        .fn()
+        .mockResolvedValue(
+          Array.from({ length: HANDOVER_CHOICE_LIMIT + 1 }, (_, i) =>
+            heldPackage({ id: `pkg_${i}` }),
+          ),
+        ),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+
+    // Truncating the keyboard silently would hide packages from the
+    // holder; the copy asks for a name instead.
+    expect(state.kind).toBe("dm-text-handover-too-many");
+  });
+
+  it("returns dm-text-handover-already-done when the recipient closed it first", async () => {
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi
+        .fn()
+        .mockResolvedValue([heldPackage({ id: "pkg_only" })]),
+      confirmHandover: vi
+        .fn()
+        .mockRejectedValue(handoverErrorWithCode(PICKUP_ALREADY_DONE_ERROR_CODE)),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+
+    expect(state.kind).toBe("dm-text-handover-already-done");
+  });
+
+  it("returns dm-text-handover-retry when the holder lookup throws", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const deps = handoverDeps({
+      listOpenPackagesForHolder: vi.fn().mockRejectedValue(new Error("Redis down")),
+    });
+
+    const state = await buildState(dmTextInbound(), deps);
+    errorSpy.mockRestore();
+
+    expect(state.kind).toBe("dm-text-handover-retry");
+  });
+
+  it("does not route on medium confidence — fuzzy release language stays in VLC", async () => {
+    const deps = handoverDeps({
+      classifyDmIntent: vi.fn().mockResolvedValue({
+        kind: "handover-confirmation",
+        confidence: "medium",
+        reason: "vague closure wording",
+      }),
+      listOpenPackagesForHolder: vi
+        .fn()
+        .mockResolvedValue([heldPackage({ id: "pkg_only" })]),
+    });
+
+    const state = await buildState(dmTextInbound("all sorted"), deps);
+
+    expect(state.kind).toBe("dm-text-vlc");
+    expect(deps.confirmHandover).not.toHaveBeenCalled();
   });
 });
 

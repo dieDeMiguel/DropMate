@@ -6,6 +6,7 @@ import {
   type CreateReceptionRequestResult,
 } from "../../reception-request.js";
 import {
+  HANDOVER_NOT_HOLDER_ERROR_CODE,
   PICKUP_ALREADY_DONE_ERROR_CODE,
   PICKUP_NOT_RECIPIENT_ERROR_CODE,
   type ConfirmPickupResult,
@@ -34,6 +35,7 @@ import { emitTrace } from "../../trace.js";
 import {
   buildFlow1ClarificationSynthetic,
   captionLooksLikeMultiRecipient,
+  HANDOVER_CHOICE_LIMIT,
   type Flow1ClarificationReason,
 } from "../flow-1-dms.js";
 import type { TelegramInboundMessage } from "../inbound.js";
@@ -58,6 +60,14 @@ export interface BuildStateDeps {
   readonly getRegisteredResident: (userId: number) => Promise<Resident | null>;
   readonly isRegisteredResident: (userId: number) => Promise<boolean>;
   readonly confirmPickup: (
+    caller: Resident,
+    packageId: string,
+  ) => Promise<ConfirmPickupResult>;
+  /**
+   * Holder-side close. Authorises on `holderResidentId`, so it is NOT
+   * interchangeable with `confirmPickup` — see `lib/pickup.ts`.
+   */
+  readonly confirmHandover: (
     caller: Resident,
     packageId: string,
   ) => Promise<ConfirmPickupResult>;
@@ -113,6 +123,14 @@ export interface BuildStateDeps {
     recipientHouseNumber: string,
   ) => Promise<RecipientResolution>;
   readonly listOpenPackagesForRecipient: (
+    caller: Resident,
+  ) => Promise<readonly Package[]>;
+  /**
+   * Packages the caller is currently HOLDING for someone else — the
+   * mirror of `listOpenPackagesForRecipient`. Drives the free-text
+   * handover route, which has no package id to work from.
+   */
+  readonly listOpenPackagesForHolder: (
     caller: Resident,
   ) => Promise<readonly Package[]>;
   readonly listMatchedReceptionRequestsForRequester: (
@@ -253,6 +271,87 @@ async function buildCallbackPickupState(
     emitTrace("flow1", "pickup.reject.redis-hiccup", { packageId });
     return {
       kind: "callback-pickup-error",
+      inbound: cb,
+      language: caller.language ?? cb.fromLanguageCode,
+    };
+  }
+}
+
+/**
+ * `confirm_handover:<packageId>` — the HOLDER tapped [Übergeben] on the
+ * 48h reminder DM or on a disambiguation keyboard.
+ *
+ * Structurally identical to `buildCallbackPickupState`, but authorises
+ * on the holder field, so a package whose recipient never registered
+ * (`recipientResidentId === null`) is closable here and nowhere else.
+ *
+ *   - not the holder                  → `callback-handover-not-holder`
+ *   - already `picked_up`             → `callback-handover-already-done`
+ *     (expected whenever the recipient tapped [Abgeholt] first)
+ *   - anything else                   → `callback-handover-error`
+ *
+ * Emits `flow1.handover.*` traces so the two close paths stay
+ * distinguishable in Agent Runs.
+ */
+async function buildCallbackHandoverState(
+  inbound: Inbound & { kind: "callback" },
+  packageId: string,
+  deps: BuildStateDeps,
+): Promise<State> {
+  const cb = inbound.callback;
+
+  let caller: Resident | null;
+  try {
+    caller = await deps.getRegisteredResident(cb.fromUserId);
+  } catch (err) {
+    console.error(
+      "[orchestrator/callback-handover] getRegisteredResident threw for userId",
+      cb.fromUserId,
+      "error:",
+      err instanceof Error
+        ? { name: err.name, message: err.message, stack: err.stack }
+        : err,
+    );
+    return {
+      kind: "callback-handover-error",
+      inbound: cb,
+      language: cb.fromLanguageCode,
+    };
+  }
+  if (!caller) {
+    return { kind: "callback-handover-unregistered", inbound: cb };
+  }
+
+  emitTrace("flow1", "handover.start", { packageId });
+  try {
+    const result = await deps.confirmHandover(caller, packageId);
+    emitTrace("flow1", "handover.end", { packageId });
+    return { kind: "callback-handover", inbound: cb, caller, result };
+  } catch (err) {
+    const errorCode =
+      err && typeof err === "object" && "code" in err
+        ? (err as { code?: string }).code
+        : undefined;
+    if (errorCode === HANDOVER_NOT_HOLDER_ERROR_CODE) {
+      emitTrace("flow1", "handover.reject.not-holder", { packageId });
+      return { kind: "callback-handover-not-holder", inbound: cb, caller };
+    }
+    if (errorCode === PICKUP_ALREADY_DONE_ERROR_CODE) {
+      emitTrace("flow1", "handover.reject.already-done", { packageId });
+      return { kind: "callback-handover-already-done", inbound: cb, caller };
+    }
+    console.error(
+      "[orchestrator/callback-handover] confirmHandover failed for userId",
+      cb.fromUserId,
+      "packageId",
+      packageId,
+      err instanceof Error
+        ? { name: err.name, message: err.message, stack: err.stack }
+        : err,
+    );
+    emitTrace("flow1", "handover.reject.redis-hiccup", { packageId });
+    return {
+      kind: "callback-handover-error",
       inbound: cb,
       language: caller.language ?? cb.fromLanguageCode,
     };
@@ -838,6 +937,92 @@ async function buildDmTextPickupConfirmationState(
   return { kind: "dm-text-pickup-confirmed", inbound, language, result };
 }
 
+/**
+ * Free-text handover ("Abgegeben", "She picked it up"). Mirrors
+ * `buildDmTextPickupConfirmationState` with two deliberate differences:
+ *
+ *   - it resolves the package from the caller's HELD list, so it works
+ *     when the recipient never registered;
+ *   - the 2+ case returns the package list rather than prose. The
+ *     pickup equivalent can tell the recipient to scroll back to a
+ *     per-package DM; the holder never got one, so they'd hit a dead
+ *     end. `match.ts` renders one button per package instead.
+ *
+ * Over `HANDOVER_CHOICE_LIMIT` packages we stop rather than silently
+ * truncate the keyboard — a holder with nine open packages needs
+ * `/status`, not a guess.
+ */
+async function buildDmTextHandoverState(
+  inbound: TelegramInboundMessage,
+  caller: Resident,
+  language: string,
+  deps: BuildStateDeps,
+): Promise<State> {
+  let held: readonly Package[];
+  try {
+    held = await deps.listOpenPackagesForHolder(caller);
+  } catch (err) {
+    console.error(
+      "[flow1-handover-dm] listOpenPackagesForHolder failed for userId",
+      inbound.fromUserId,
+      "error:",
+      err instanceof Error
+        ? { name: err.name, message: err.message, stack: err.stack }
+        : err,
+    );
+    return { kind: "dm-text-handover-retry", inbound, language };
+  }
+
+  if (held.length === 0) {
+    return { kind: "dm-text-handover-no-open", inbound, language };
+  }
+
+  if (held.length > HANDOVER_CHOICE_LIMIT) {
+    return { kind: "dm-text-handover-too-many", inbound, language };
+  }
+
+  if (held.length > 1) {
+    return { kind: "dm-text-handover-multiple", inbound, language, packages: held };
+  }
+
+  const pkg = held[0]!;
+  emitTrace("flow1", "handover.start", { packageId: pkg.id, source: "dm-text" });
+  let result: ConfirmPickupResult;
+  try {
+    result = await deps.confirmHandover(caller, pkg.id);
+    emitTrace("flow1", "handover.end", { packageId: pkg.id, source: "dm-text" });
+  } catch (err) {
+    const errorCode =
+      err && typeof err === "object" && "code" in err
+        ? (err as { code?: string }).code
+        : undefined;
+    if (errorCode === PICKUP_ALREADY_DONE_ERROR_CODE) {
+      emitTrace("flow1", "handover.reject.already-done", {
+        packageId: pkg.id,
+        source: "dm-text",
+      });
+      return { kind: "dm-text-handover-already-done", inbound, language };
+    }
+    console.error(
+      "[flow1-handover-dm] confirmHandover failed for userId",
+      inbound.fromUserId,
+      "packageId",
+      pkg.id,
+      "error:",
+      err instanceof Error
+        ? { name: err.name, message: err.message, stack: err.stack }
+        : err,
+    );
+    emitTrace("flow1", "handover.reject.redis-hiccup", {
+      packageId: pkg.id,
+      source: "dm-text",
+    });
+    return { kind: "dm-text-handover-retry", inbound, language };
+  }
+
+  return { kind: "dm-text-handover-confirmed", inbound, language, result };
+}
+
 async function buildDmTextVolunteerEarlyArrivalState(
   inbound: TelegramInboundMessage,
   caller: Resident,
@@ -973,6 +1158,10 @@ async function buildDmTextState(
 
   if (classification.kind === "pickup-confirmation") {
     return buildDmTextPickupConfirmationState(inbound, caller, language, deps);
+  }
+
+  if (classification.kind === "handover-confirmation") {
+    return buildDmTextHandoverState(inbound, caller, language, deps);
   }
 
   if (classification.kind === "flow2-volunteer-early-arrival") {
@@ -1419,6 +1608,10 @@ export async function buildState(
 
       if (parsed.action === "confirm_pickup" && parsed.id) {
         return buildCallbackPickupState(inbound, parsed.id, deps);
+      }
+
+      if (parsed.action === "confirm_handover" && parsed.id) {
+        return buildCallbackHandoverState(inbound, parsed.id, deps);
       }
 
       if (parsed.action === "accept_reception_group" && parsed.id) {

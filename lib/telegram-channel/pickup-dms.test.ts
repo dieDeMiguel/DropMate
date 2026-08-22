@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildHandoverRecipientNoticeDmText,
   buildHolderThanksDmText,
   buildRecipientReadyToPickUpDmText,
   buildVolunteerEarlyArrivalAckDmText,
+  handoverNotHolderToast,
   pickupAlreadyDoneToast,
   pickupNotRecipientToast,
   pickupRetryToast,
@@ -260,6 +262,89 @@ describe("pickup-dms (v2.1 #108)", () => {
           language: undefined,
         }),
       ).toBe("Alles klar — Anna Müller wurde benachrichtigt.");
+    });
+  });
+
+  describe("handoverNotHolderToast", () => {
+    it("renders a distinct string per language", () => {
+      const seen = new Set([
+        handoverNotHolderToast("de"),
+        handoverNotHolderToast("en"),
+        handoverNotHolderToast("es"),
+        handoverNotHolderToast("tr"),
+      ]);
+      expect(seen.size).toBe(4);
+    });
+
+    it("blames the wrong holder, not the wrong recipient", () => {
+      // Sharing the pickup toast here would tell a volunteer they are not
+      // the recipient — true, and completely beside the point.
+      expect(handoverNotHolderToast("en")).not.toBe(
+        pickupNotRecipientToast("en"),
+      );
+      expect(handoverNotHolderToast("en")).toMatch(/holding/i);
+    });
+
+    it("falls back to German for unknown/null language", () => {
+      expect(handoverNotHolderToast(null)).toBe(
+        "Dieses Paket liegt nicht bei dir.",
+      );
+      expect(handoverNotHolderToast("ja")).toBe(
+        "Dieses Paket liegt nicht bei dir.",
+      );
+    });
+  });
+
+  describe("buildHandoverRecipientNoticeDmText", () => {
+    it("names the holder in every language", () => {
+      for (const language of ["de", "en", "es", "tr"]) {
+        expect(
+          buildHandoverRecipientNoticeDmText({
+            holderName: "Anna Müller",
+            language,
+          }),
+        ).toContain("Anna Müller");
+      }
+    });
+
+    it("renders a distinct string per language", () => {
+      const seen = new Set(
+        ["de", "en", "es", "tr"].map((language) =>
+          buildHandoverRecipientNoticeDmText({
+            holderName: "Anna Müller",
+            language,
+          }),
+        ),
+      );
+      expect(seen.size).toBe(4);
+    });
+
+    it("carries no call to action — the package is already closed", () => {
+      const text = buildHandoverRecipientNoticeDmText({
+        holderName: "Anna Müller",
+        language: "en",
+      });
+      expect(text).not.toMatch(/\//); // no slash command to follow
+      expect(text).not.toMatch(/\?/); // not a question
+    });
+
+    it("falls back to German for unknown/null language", () => {
+      const german = buildHandoverRecipientNoticeDmText({
+        holderName: "Anna Müller",
+        language: "de",
+      });
+      expect(
+        buildHandoverRecipientNoticeDmText({
+          holderName: "Anna Müller",
+          language: null,
+        }),
+      ).toBe(german);
+      expect(
+        buildHandoverRecipientNoticeDmText({
+          holderName: "Anna Müller",
+          language: "ja",
+        }),
+      ).toBe(german);
     });
   });
 });
